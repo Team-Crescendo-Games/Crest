@@ -247,7 +247,8 @@ export async function searchWorkspaceTasksList(
         orderBy,
         include: {
           assignees: { select: { id: true, name: true, image: true } },
-          tags: { select: { name: true, color: true } },
+          tags: { select: { id: true, name: true, color: true } },
+          sprints: { select: { id: true, title: true } },
           board: { select: { id: true, name: true, workspaceId: true } },
           subtasks: { select: { id: true, status: true } },
           _count: { select: { comments: true } },
@@ -284,7 +285,8 @@ export async function searchWorkspaceTasksList(
       take: pageSize,
       include: {
         assignees: { select: { id: true, name: true, image: true } },
-        tags: { select: { name: true, color: true } },
+        tags: { select: { id: true, name: true, color: true } },
+        sprints: { select: { id: true, title: true } },
         board: { select: { id: true, name: true, workspaceId: true } },
         subtasks: { select: { id: true, status: true } },
         _count: { select: { comments: true } },

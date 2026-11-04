@@ -12,6 +12,9 @@ export {
   moveTaskToBoard,
   updateTaskDueDate,
   updateTaskDates,
+  updateTaskTitle,
+  updateTaskPoints,
+  updateTaskDescription,
 } from "./core";
 
 export { updateTaskAssignees, updateTaskTags, updateTaskSprints, setTaskParent } from "./relations";

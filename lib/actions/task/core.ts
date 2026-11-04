@@ -16,6 +16,9 @@ import {
   moveTaskToBoardSchema,
   updateTaskDueDateSchema,
   updateTaskDatesSchema,
+  updateTaskTitleSchema,
+  updateTaskPointsSchema,
+  updateTaskDescriptionSchema,
 } from "@/lib/validations/task";
 
 // ─── Load paginated tasks for any column ────────────────────────────────────
@@ -708,6 +711,119 @@ export async function updateTaskDates(_prev: unknown, formData: FormData) {
       newValue: dueDate?.toISOString() ?? null,
     });
   }
+
+  revalidateTask(info.workspaceId, info.task.boardId, taskId);
+  return { success: true };
+}
+
+// ─── Update title (inline edit) ─────────────────────────────────────────────
+
+export async function updateTaskTitle(_prev: unknown, formData: FormData) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Unauthorized" };
+
+  const parsed = parseFormData(updateTaskTitleSchema, formData);
+  if (!parsed.success) return { error: parsed.error };
+  const { taskId, title } = parsed.data;
+
+  let info;
+  try {
+    info = await requireTaskMembership(session.user.id, taskId);
+  } catch {
+    return { error: "Not authorized" };
+  }
+
+  if (title === info.task.title) return { success: true };
+
+  try {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { title },
+    });
+  } catch (err) {
+    console.error(err);
+    return { error: "An unexpected error occurred" };
+  }
+
+  await logActivity(taskId, session.user.id, "EDITED", { field: "title" });
+
+  revalidateTask(info.workspaceId, info.task.boardId, taskId);
+  return { success: true };
+}
+
+// ─── Update points (inline edit) ────────────────────────────────────────────
+
+export async function updateTaskPoints(_prev: unknown, formData: FormData) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Unauthorized" };
+
+  const parsed = parseFormData(updateTaskPointsSchema, formData);
+  if (!parsed.success) return { error: parsed.error };
+  const { taskId, points: pointsStr } = parsed.data;
+
+  let info;
+  try {
+    info = await requireTaskMembership(session.user.id, taskId);
+  } catch {
+    return { error: "Not authorized" };
+  }
+
+  // Same normalization as updateTask: empty / 0 clears the value.
+  const points = pointsStr ? parseInt(pointsStr) || null : null;
+  if (points === info.task.points) return { success: true };
+
+  try {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { points },
+    });
+  } catch (err) {
+    console.error(err);
+    return { error: "An unexpected error occurred" };
+  }
+
+  await logActivity(taskId, session.user.id, "EDITED", {
+    field: "points",
+    oldValue: info.task.points != null ? String(info.task.points) : null,
+    newValue: points != null ? String(points) : null,
+  });
+
+  revalidateTask(info.workspaceId, info.task.boardId, taskId);
+  return { success: true };
+}
+
+// ─── Update description (inline edit) ──────────────────────────────────────
+
+export async function updateTaskDescription(_prev: unknown, formData: FormData) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Unauthorized" };
+
+  const parsed = parseFormData(updateTaskDescriptionSchema, formData);
+  if (!parsed.success) return { error: parsed.error };
+  const { taskId } = parsed.data;
+  // Same normalization as updateTask: trimmed, empty clears the value.
+  const description = parsed.data.description.trim() || null;
+
+  let info;
+  try {
+    info = await requireTaskMembership(session.user.id, taskId);
+  } catch {
+    return { error: "Not authorized" };
+  }
+
+  if (description === info.task.description) return { success: true };
+
+  try {
+    await prisma.task.update({
+      where: { id: taskId },
+      data: { description },
+    });
+  } catch (err) {
+    console.error(err);
+    return { error: "An unexpected error occurred" };
+  }
+
+  await logActivity(taskId, session.user.id, "EDITED", { field: "description" });
 
   revalidateTask(info.workspaceId, info.task.boardId, taskId);
   return { success: true };

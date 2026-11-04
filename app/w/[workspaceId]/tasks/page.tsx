@@ -7,6 +7,7 @@ import { parseMulti } from "@/lib/url-helpers";
 import { searchWorkspaceTasksList } from "@/lib/actions/task/search";
 import { TaskSearchFilters } from "@/components/tasks/task-search-filters";
 import { TaskSearchList } from "@/components/tasks/task-search-list";
+import { hasPermission, getEffectivePermissions, Permission } from "@/lib/permissions";
 
 const PAGE_SIZE = 25;
 
@@ -35,9 +36,12 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
 
   const membership = await prisma.workspaceMember.findUnique({
     where: { userId_workspaceId: { userId, workspaceId } },
-    include: { workspace: { select: { id: true, name: true } } },
+    include: { role: true, workspace: { select: { id: true, name: true, createdById: true } } },
   });
   if (!membership) notFound();
+
+  const effectivePerms = getEffectivePermissions(membership.role.permissions, userId, membership.workspace.createdById);
+  const canEdit = hasPermission(effectivePerms, Permission.EDIT_CONTENT);
 
   const priorities = parseMulti(sp.priority).filter((p) => (TASK_PRIORITIES as readonly string[]).includes(p));
   const statuses = parseMulti(sp.status).filter((s) => (TASK_STATUSES as readonly string[]).includes(s));
@@ -62,7 +66,7 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
     }),
     prisma.tag.findMany({
       where: { workspaceId },
-      select: { name: true, color: true },
+      select: { id: true, name: true, color: true },
       orderBy: { name: "asc" },
     }),
     prisma.workspaceMember.findMany({
@@ -123,7 +127,17 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
           }}
         />
 
-        <TaskSearchList tasks={tasks} workspaceId={workspaceId} page={page} pageSize={PAGE_SIZE} total={total} />
+        <TaskSearchList
+          tasks={tasks}
+          workspaceId={workspaceId}
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={total}
+          canEdit={canEdit}
+          members={members.map((m) => m.user)}
+          tags={tags}
+          sprints={sprints}
+        />
       </div>
     </div>
   );

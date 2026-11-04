@@ -1,10 +1,10 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Columns3, GanttChart, List } from "lucide-react";
 import { KanbanBoard } from "@/components/tasks/kanban-board";
 import { SprintTimeline } from "@/components/sprints/sprint-timeline";
-import { TaskListView } from "@/components/tasks/task-list-view";
+import { TaskSheetView, type SheetTask } from "@/components/tasks/task-sheet-view";
 import type { TaskStatus, TaskPriority } from "@/prisma/generated/prisma/enums";
 import type { SortOption } from "@/lib/task-enums";
 
@@ -33,9 +33,14 @@ interface Column {
   tasks: Task[];
 }
 
+type SprintView = "columns" | "timeline" | "list";
+
+// localStorage never notifies us of changes we don't make ourselves.
+const subscribeNoop = () => () => {};
+
 export function SprintViews({
   columns,
-  allColumns,
+  listTasks,
   tasks,
   sprintId,
   sprintStart,
@@ -47,12 +52,14 @@ export function SprintViews({
   assigneeId,
   members,
   tags,
+  sprints,
   columnCounts,
   columnPageSizes,
   columnFilters,
 }: {
   columns: Column[];
-  allColumns?: Column[];
+  /** Flat, server-ordered task list for the list (spreadsheet) view. */
+  listTasks: SheetTask[];
   tasks: Task[];
   sprintId: string;
   sprintStart: Date | null;
@@ -70,6 +77,8 @@ export function SprintViews({
     image?: string | null;
   }[];
   tags?: { id: string; name: string; color: string | null }[];
+  /** Active sprints, for the list view's Sprints column. */
+  sprints?: { id: string; title: string }[];
   columnCounts?: Record<string, number>;
   columnPageSizes?: Record<string, number>;
   columnFilters?: {
@@ -82,17 +91,22 @@ export function SprintViews({
     sorts?: SortOption[];
   };
 }) {
-  const [view, setView] = useState<"columns" | "timeline" | "list">(() => {
-    if (typeof window === "undefined") return "columns";
-    const saved = localStorage.getItem(`sprint-view-${sprintId}`);
-    if (saved === "list") return "list";
-    if (saved === "timeline" && hasTimeline) return "timeline";
-    return "columns";
-  });
+  // The saved view is read via useSyncExternalStore so the first (hydration)
+  // render matches the server ("columns"); the saved view applies right after.
+  const saved = useSyncExternalStore(
+    subscribeNoop,
+    () => localStorage.getItem(`sprint-view-${sprintId}`),
+    () => null,
+  );
+  const [chosen, setChosen] = useState<SprintView | null>(null);
+  const savedView: SprintView =
+    saved === "list" ? "list" : saved === "timeline" && hasTimeline ? "timeline" : "columns";
+  const view = chosen ?? savedView;
 
-  useEffect(() => {
-    localStorage.setItem(`sprint-view-${sprintId}`, view);
-  }, [view, sprintId]);
+  function setView(next: SprintView) {
+    setChosen(next);
+    localStorage.setItem(`sprint-view-${sprintId}`, next);
+  }
 
   return (
     <div>
@@ -141,7 +155,18 @@ export function SprintViews({
       </div>
 
       {view === "list" ? (
-        <TaskListView columns={allColumns ?? columns} workspaceId={workspaceId} />
+        <TaskSheetView
+          // Remount when filters/sort change so rows pick up the new server order.
+          key={JSON.stringify(columnFilters ?? {})}
+          tasks={listTasks}
+          workspaceId={workspaceId}
+          canEdit={canCreate}
+          members={members}
+          tags={tags}
+          sprints={sprints}
+          showBoard
+          refreshAfterSave
+        />
       ) : view === "timeline" && hasTimeline ? (
         <SprintTimeline
           tasks={tasks}

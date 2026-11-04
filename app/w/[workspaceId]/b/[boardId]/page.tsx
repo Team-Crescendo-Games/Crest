@@ -90,7 +90,8 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
   const taskInclude = {
     author: { select: { name: true } },
     assignees: { select: { id: true, name: true, image: true } },
-    tags: { select: { name: true, color: true } },
+    tags: { select: { id: true, name: true, color: true } },
+    sprints: { select: { id: true, title: true } },
     subtasks: { select: { id: true, status: true } },
     _count: { select: { comments: true } },
   } as const;
@@ -163,6 +164,7 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
 
   const effectivePerms = getEffectivePermissions(membership.role.permissions, userId, membership.workspace.createdById);
   const canCreate = hasPermission(effectivePerms, Permission.CREATE_CONTENT);
+  const canEdit = hasPermission(effectivePerms, Permission.EDIT_CONTENT);
 
   const mapTask = (t: (typeof completedTasks)[number]) => ({
     ...t,
@@ -179,9 +181,13 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
     COMPLETED: completedTasks.map(mapTask),
   };
 
+  // Flat list in server order (not grouped by status) for the list view,
+  // so editing a row's status doesn't make it jump to another group.
+  const sheetTasks = allTasks.map(mapTask);
+
   const prioritySort = sorts.find((s) => s.field === "priority");
   if (prioritySort) {
-    for (const tasks of Object.values(tasksByStatus)) {
+    for (const tasks of [...Object.values(tasksByStatus), sheetTasks]) {
       tasks.sort((a, b) => {
         const aOrder = PRIORITY_ORDER[a.priority as keyof typeof PRIORITY_ORDER] ?? 99;
         const bOrder = PRIORITY_ORDER[b.priority as keyof typeof PRIORITY_ORDER] ?? 99;
@@ -216,12 +222,7 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
   const hasFilters = !!q || priorities.length > 0 || tagFilters.length > 0 || assigneeFilters.length > 0;
   const filteredCount = notStartedCount + inProgressCount + inReviewCount + completedCount;
 
-  const allColumns = STATUS_ORDER.map((status) => ({
-    status,
-    label: STATUS_LABELS[status],
-    color: STATUS_COLORS[status],
-    tasks: (tasksByStatusRaw[status] ?? []).map(mapTask),
-  }));
+
 
   return (
     <div className="mx-auto max-w-5xl">
@@ -283,10 +284,11 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
 
         <BoardViews
           columns={columns}
-          allColumns={allColumns}
+          sheetTasks={sheetTasks}
           boardId={boardId}
           workspaceId={workspaceId}
           canCreate={canCreate}
+          canEdit={canEdit}
           sprints={sprints}
           members={members.map((m) => m.user)}
           tags={tags}

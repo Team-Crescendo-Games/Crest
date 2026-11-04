@@ -96,7 +96,8 @@ export default async function SprintDetailPage({ params, searchParams }: Props) 
   const taskInclude = {
     author: { select: { name: true } },
     assignees: { select: { id: true, name: true, image: true } },
-    tags: { select: { name: true, color: true } },
+    tags: { select: { id: true, name: true, color: true } },
+    sprints: { select: { id: true, title: true } },
     board: { select: { id: true, name: true } },
     subtasks: { select: { id: true, status: true } },
     _count: { select: { comments: true } },
@@ -115,57 +116,71 @@ export default async function SprintDetailPage({ params, searchParams }: Props) 
     ...taskWhere,
   };
 
-  const [sprint, allSprintTasks, totalTaskCount, filteredCompletedCount, tags, members, unassignedTasks, boards] =
-    await Promise.all([
-      prisma.sprint.findUnique({ where: { id: sprintId } }),
-      prisma.task.findMany({
-        where: sprintTaskWhere,
-        orderBy,
-        include: taskInclude,
-      }),
-      prisma.task.count({
-        where: { sprints: { some: { id: sprintId } } },
-      }),
-      hasTaskFilter
-        ? prisma.task.count({
-            where: {
-              sprints: { some: { id: sprintId } },
-              status: "COMPLETED",
-            },
-          })
-        : Promise.resolve(null),
-      prisma.tag.findMany({
-        where: { workspaceId },
-        select: { id: true, name: true, color: true },
-        orderBy: { name: "asc" },
-      }),
-      prisma.workspaceMember.findMany({
-        where: { workspaceId },
-        select: {
-          user: { select: { id: true, name: true, email: true, image: true } },
-        },
-        orderBy: { user: { name: "asc" } },
-      }),
-      prisma.task.findMany({
-        where: {
-          board: { workspaceId },
-          sprints: { none: { id: sprintId } },
-        },
-        select: {
-          id: true,
-          title: true,
-          board: { select: { name: true } },
-          status: true,
-        },
-        orderBy: { createdAt: "desc" },
-        take: 50,
-      }),
-      prisma.board.findMany({
-        where: { workspaceId, isActive: true },
-        select: { id: true, name: true },
-        orderBy: { displayOrder: "asc" },
-      }),
-    ]);
+  const [
+    sprint,
+    allSprintTasks,
+    totalTaskCount,
+    filteredCompletedCount,
+    tags,
+    members,
+    unassignedTasks,
+    boards,
+    activeSprints,
+  ] = await Promise.all([
+    prisma.sprint.findUnique({ where: { id: sprintId } }),
+    prisma.task.findMany({
+      where: sprintTaskWhere,
+      orderBy,
+      include: taskInclude,
+    }),
+    prisma.task.count({
+      where: { sprints: { some: { id: sprintId } } },
+    }),
+    hasTaskFilter
+      ? prisma.task.count({
+          where: {
+            sprints: { some: { id: sprintId } },
+            status: "COMPLETED",
+          },
+        })
+      : Promise.resolve(null),
+    prisma.tag.findMany({
+      where: { workspaceId },
+      select: { id: true, name: true, color: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.workspaceMember.findMany({
+      where: { workspaceId },
+      select: {
+        user: { select: { id: true, name: true, email: true, image: true } },
+      },
+      orderBy: { user: { name: "asc" } },
+    }),
+    prisma.task.findMany({
+      where: {
+        board: { workspaceId },
+        sprints: { none: { id: sprintId } },
+      },
+      select: {
+        id: true,
+        title: true,
+        board: { select: { name: true } },
+        status: true,
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+    prisma.board.findMany({
+      where: { workspaceId, isActive: true },
+      select: { id: true, name: true },
+      orderBy: { displayOrder: "asc" },
+    }),
+    prisma.sprint.findMany({
+      where: { workspaceId, isActive: true },
+      select: { id: true, title: true },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
   if (!sprint || sprint.workspaceId !== workspaceId) notFound();
 
@@ -188,15 +203,17 @@ export default async function SprintDetailPage({ params, searchParams }: Props) 
 
   // Map each task exactly once. The kanban slices, list view and timeline all
   // hold the same object references, so the RSC payload carries one copy.
+  // `listTasks` keeps the server order (not grouped by status) for the list view.
+  const listTasks: MappedTask[] = allSprintTasks.map(mapTask);
   const allTasksByStatus: Record<string, MappedTask[]> = {};
-  for (const task of allSprintTasks) {
-    (allTasksByStatus[task.status] ??= []).push(mapTask(task));
+  for (const task of listTasks) {
+    (allTasksByStatus[task.status] ??= []).push(task);
   }
 
   // Re-sort by priority in memory if needed (Prisma sorts enum alphabetically)
   const prioritySort = sorts.find((s) => s.field === "priority");
   if (prioritySort) {
-    for (const tasks of Object.values(allTasksByStatus)) {
+    for (const tasks of [...Object.values(allTasksByStatus), listTasks]) {
       tasks.sort((a, b) => {
         const aOrder = PRIORITY_ORDER[a.priority as keyof typeof PRIORITY_ORDER] ?? 99;
         const bOrder = PRIORITY_ORDER[b.priority as keyof typeof PRIORITY_ORDER] ?? 99;
@@ -366,7 +383,7 @@ export default async function SprintDetailPage({ params, searchParams }: Props) 
 
         <SprintViews
           columns={columns}
-          allColumns={allColumns}
+          listTasks={listTasks}
           tasks={timelineTasks}
           sprintId={sprintId}
           sprintStart={sprint.startDate}
@@ -378,6 +395,7 @@ export default async function SprintDetailPage({ params, searchParams }: Props) 
           assigneeId={focusedAssigneeId}
           members={members.map((m) => m.user)}
           tags={tags}
+          sprints={activeSprints}
           columnCounts={columnCounts}
           columnPageSizes={columnPageSizes}
           columnFilters={{

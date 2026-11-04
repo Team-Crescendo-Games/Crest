@@ -59,6 +59,21 @@ export const moveTaskToBoardSchema = z.object({
   workspaceId: z.string().min(1),
 });
 
+export const updateTaskTitleSchema = z.object({
+  taskId: z.string().min(1),
+  title: z.string().trim().min(1, "Task title is required"),
+});
+
+export const updateTaskDescriptionSchema = z.object({
+  taskId: z.string().min(1),
+  description: z.string().optional().default(""),
+});
+
+export const updateTaskPointsSchema = z.object({
+  taskId: z.string().min(1),
+  points: pointsField,
+});
+
 export const updateTaskDueDateSchema = z.object({
   taskId: z.string().min(1),
   dueDate: z.string().optional().default(""),

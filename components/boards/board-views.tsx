@@ -1,10 +1,15 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Columns3, List } from "lucide-react";
 import { KanbanBoard } from "@/components/tasks/kanban-board";
-import { TaskListView } from "@/components/tasks/task-list-view";
+import { TaskSheetView, type SheetTask } from "@/components/tasks/task-sheet-view";
 import type { SortOption } from "@/lib/task-enums";
+
+type BoardView = "columns" | "list";
+
+// localStorage never notifies us of changes we don't make ourselves.
+const subscribeNoop = () => () => {};
 
 /** localStorage key for persisting the board view mode. */
 function viewKey(boardId: string) {
@@ -37,10 +42,12 @@ interface Column {
 
 interface Props {
   columns: Column[];
-  allColumns?: Column[];
+  /** Flat, server-ordered task list for the list (spreadsheet) view. */
+  sheetTasks: SheetTask[];
   boardId: string;
   workspaceId: string;
   canCreate: boolean;
+  canEdit?: boolean;
   sprints?: { id: string; title: string }[];
   members?: {
     id: string;
@@ -62,10 +69,11 @@ interface Props {
 
 export function BoardViews({
   columns,
-  allColumns,
+  sheetTasks,
   boardId,
   workspaceId,
   canCreate,
+  canEdit = false,
   sprints,
   members,
   tags,
@@ -73,15 +81,21 @@ export function BoardViews({
   columnPageSizes,
   columnFilters,
 }: Props) {
-  const [view, setView] = useState<"columns" | "list">(() => {
-    if (typeof window === "undefined") return "columns";
-    const saved = localStorage.getItem(viewKey(boardId));
-    return saved === "list" ? "list" : "columns";
-  });
+  // The saved view is read via useSyncExternalStore so the first (hydration)
+  // render matches the server ("columns"); the saved view applies right after.
+  const saved = useSyncExternalStore(
+    subscribeNoop,
+    () => localStorage.getItem(viewKey(boardId)),
+    () => null,
+  );
+  const [chosen, setChosen] = useState<BoardView | null>(null);
+  // "sheet" was the list view's name before it replaced the old list.
+  const view: BoardView = chosen ?? (saved === "list" || saved === "sheet" ? "list" : "columns");
 
-  useEffect(() => {
-    localStorage.setItem(viewKey(boardId), view);
-  }, [view, boardId]);
+  function setView(next: BoardView) {
+    setChosen(next);
+    localStorage.setItem(viewKey(boardId), next);
+  }
 
   return (
     <div>
@@ -109,23 +123,36 @@ export function BoardViews({
         </div>
       </div>
 
-      {view === "list" ? (
-        <TaskListView columns={allColumns ?? columns} workspaceId={workspaceId} boardId={boardId} />
-      ) : (
-        <KanbanBoard
-          columns={columns}
-          boardId={boardId}
-          variant="detailed"
-          workspaceId={workspaceId}
-          canCreate={canCreate}
-          sprints={sprints}
-          members={members}
-          tags={tags}
-          columnCounts={columnCounts}
-          columnPageSizes={columnPageSizes}
-          columnFilters={columnFilters}
-        />
-      )}
+      {/* Opaque surface so the page's dotted grid doesn't show through the views. */}
+      <div className="rounded-lg bg-bg-primary">
+        {view === "list" ? (
+          <TaskSheetView
+            // Remount when filters/sort change so rows pick up the new server order.
+            key={JSON.stringify(columnFilters ?? {})}
+            tasks={sheetTasks}
+            workspaceId={workspaceId}
+            boardId={boardId}
+            canEdit={canEdit}
+            members={members}
+            tags={tags}
+            sprints={sprints}
+          />
+        ) : (
+          <KanbanBoard
+            columns={columns}
+            boardId={boardId}
+            variant="detailed"
+            workspaceId={workspaceId}
+            canCreate={canCreate}
+            sprints={sprints}
+            members={members}
+            tags={tags}
+            columnCounts={columnCounts}
+            columnPageSizes={columnPageSizes}
+            columnFilters={columnFilters}
+          />
+        )}
+      </div>
     </div>
   );
 }
