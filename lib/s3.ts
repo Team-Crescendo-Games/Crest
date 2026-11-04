@@ -86,8 +86,18 @@ export async function getPresignedUploadUrl({
 /**
  * Generate a presigned GET URL for downloading/viewing a private S3 object.
  * Accepts either a raw S3 key or a full public URL (legacy format).
+ *
+ * Options:
+ * - signingDate: pin the signature time. Same key + same signingDate yields the
+ *   exact same URL, which lets browsers reuse their HTTP cache for it.
+ * - responseCacheControl: Cache-Control header S3 should send back with the
+ *   object (S3 objects have none by default).
  */
-export async function getPresignedDownloadUrl(fileUrlOrKey: string, expiresIn = 3600): Promise<string> {
+export async function getPresignedDownloadUrl(
+  fileUrlOrKey: string,
+  expiresIn = 3600,
+  options: { signingDate?: Date; responseCacheControl?: string } = {},
+): Promise<string> {
   let key: string;
 
   // If it looks like a plain key (no protocol), use it directly
@@ -103,8 +113,12 @@ export async function getPresignedDownloadUrl(fileUrlOrKey: string, expiresIn = 
     key = match?.[1] ?? fileUrlOrKey;
   }
 
-  const command = new GetObjectCommand({ Bucket: BUCKET, Key: key });
-  return getSignedUrl(s3, command, { expiresIn });
+  const command = new GetObjectCommand({
+    Bucket: BUCKET,
+    Key: key,
+    ResponseCacheControl: options.responseCacheControl,
+  });
+  return getSignedUrl(s3, command, { expiresIn, signingDate: options.signingDate });
 }
 
 /**

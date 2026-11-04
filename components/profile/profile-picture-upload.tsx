@@ -4,6 +4,7 @@ import { useState, useRef } from "react";
 import { Camera } from "lucide-react";
 import { updateProfilePicture } from "@/lib/actions/user";
 import Image from "next/image";
+import { avatarProxyUrl } from "@/lib/url-helpers";
 
 export function ProfilePictureUpload({
   currentImage,
@@ -14,12 +15,7 @@ export function ProfilePictureUpload({
 }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(() => {
-    if (!currentImage) return null;
-    // currentImage may be a raw S3 key (new format) or a full URL (legacy)
-    const match = currentImage.match(/avatars\/([^/]+)\//);
-    return match ? `/api/profile-picture/${match[1]}` : null;
-  });
+  const [previewUrl, setPreviewUrl] = useState<string | null>(() => avatarProxyUrl(currentImage));
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -62,9 +58,8 @@ export function ProfilePictureUpload({
       const result = await updateProfilePicture(null, formData);
       if (result?.error) throw new Error(result.error);
 
-      // Use proxy URL for preview
-      const match = presignData.key.match(/avatars\/([^/]+)\//);
-      setPreviewUrl(match ? `/api/profile-picture/${match[1]}` : presignData.publicUrl);
+      // Use proxy URL for preview (versioned by key, so it busts the browser cache)
+      setPreviewUrl(avatarProxyUrl(presignData.key) ?? presignData.publicUrl);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {
