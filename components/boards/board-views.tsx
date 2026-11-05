@@ -133,6 +133,7 @@ export function BoardViews({
             workspaceId={workspaceId}
             boardId={boardId}
             canEdit={canEdit}
+            canCreate={canCreate}
             members={members}
             tags={tags}
             sprints={sprints}

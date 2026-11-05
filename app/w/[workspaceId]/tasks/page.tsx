@@ -42,6 +42,7 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
 
   const effectivePerms = getEffectivePermissions(membership.role.permissions, userId, membership.workspace.createdById);
   const canEdit = hasPermission(effectivePerms, Permission.EDIT_CONTENT);
+  const canCreate = hasPermission(effectivePerms, Permission.CREATE_CONTENT);
 
   const priorities = parseMulti(sp.priority).filter((p) => (TASK_PRIORITIES as readonly string[]).includes(p));
   const statuses = parseMulti(sp.status).filter((s) => (TASK_STATUSES as readonly string[]).includes(s));
@@ -134,6 +135,8 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
           pageSize={PAGE_SIZE}
           total={total}
           canEdit={canEdit}
+          canCreate={canCreate}
+          boards={boards}
           members={members.map((m) => m.user)}
           tags={tags}
           sprints={sprints}

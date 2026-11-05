@@ -1,13 +1,27 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowDown, ArrowUp, ArrowUpDown, ArrowUpRight, Calendar, Check, Loader2, Search, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ArrowUpRight,
+  Check,
+  Loader2,
+  MessageSquare,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
 import { UserAvatar } from "@/components/common/user-avatar";
 import { DropdownPicker } from "@/components/tasks/dropdown-picker";
+import { Linkify } from "@/components/tasks/comment-section";
 import {
+  createTask,
+  getTaskComments,
   updateTaskTitle,
   updateTaskDescription,
   updateTaskStatus,
@@ -46,11 +60,13 @@ export interface SheetTask {
   /** The task's board; needed when the list spans boards (sprint / workspace tasks). */
   boardId?: string;
   board?: { id: string; name: string };
+  commentCount?: number;
 }
 
 type Member = { id: string; name: string | null; email?: string | null; image?: string | null };
 type TagInfo = { id: string; name: string; color: string | null };
 type SprintInfo = { id: string; title: string };
+type BoardInfo = { id: string; name: string };
 
 /** Editable values of a row, normalized to the shape the cells work with. */
 interface RowValues {
@@ -67,8 +83,8 @@ interface RowValues {
 }
 
 type Field = keyof RowValues;
-/** Sheet columns: the editable fields plus the read-only Board column. */
-type ColumnKey = Field | "board";
+/** Sheet columns: the editable fields plus the read-only Board and Comments columns. */
+type ColumnKey = Field | "board" | "comments";
 type Overrides = Record<string, Partial<RowValues>>;
 type ActionResult = { error?: string; success?: boolean } | undefined;
 
@@ -80,11 +96,40 @@ function toDateInput(d?: Date | string | null): string {
   return isNaN(date.getTime()) ? "" : date.toISOString().split("T")[0];
 }
 
-function localToday(): string {
-  const now = new Date();
-  const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const dd = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${mm}-${dd}`;
+/* Dates are typed as text in the sheet: MM-DD-YYYY (a 2-digit year is accepted as 20YY). */
+const DATE_TEXT_FORMAT = "MM-DD-YYYY";
+
+/** "YYYY-MM-DD" → "MM-DD-YYYY". */
+function formatDateText(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m ? `${m[2]}-${m[3]}-${m[1]}` : "";
+}
+
+/** "MM-DD-YYYY" / "MM-DD-YY" (also "/" or "." separators) → "YYYY-MM-DD"; "" → ""; null if invalid. */
+function parseDateText(text: string): string | null {
+  const t = text.trim();
+  if (!t) return "";
+  const m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2}|\d{4})$/.exec(t);
+  if (!m) return null;
+  const month = Number(m[1]);
+  const day = Number(m[2]);
+  const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  // Rejects out-of-range parts (month 13, Feb 30, …), which Date would roll over.
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Shape typed text as MM-DD-YYYY: non-digits dropped, dashes inserted.
+ * A separator typed after a single digit pads it, so "4/5/" becomes "04-05".
+ */
+function maskDateText(raw: string): string {
+  const padded = raw.replace(/^(\d)[-/.]/, "0$1-").replace(/^(\d{2})[-/.]?(\d)[-/.]/, "$1-0$2-");
+  const digits = padded.replace(/\D/g, "").slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
 }
 
 /** Single-line plain-text preview of a markdown description. */
@@ -154,6 +199,8 @@ function sortValue(task: SheetTask, values: RowValues, key: ColumnKey, names: Na
       return values.title;
     case "description":
       return descriptionPreview(values.description) || null;
+    case "comments":
+      return task.commentCount || null;
     case "status":
       return TASK_STATUSES.indexOf(values.status);
     case "priority":
@@ -230,9 +277,10 @@ const COLUMNS = [
   { key: "assigneeIds", label: "Assignees", width: 170 },
   { key: "tagIds", label: "Tags", width: 190 },
   { key: "sprintIds", label: "Sprints", width: 160 },
-  { key: "startDate", label: "Start", width: 170 },
-  { key: "dueDate", label: "Due", width: 170 },
+  { key: "startDate", label: "Start", width: 100 },
+  { key: "dueDate", label: "Due", width: 100 },
   { key: "points", label: "Pts", width: 70 },
+  { key: "comments", label: "Comments", width: 100 },
 ] as const satisfies readonly { key: ColumnKey; label: string; width: number }[];
 
 const INDEX_COL_WIDTH = 48;
@@ -281,7 +329,7 @@ type ColumnWidths = Record<ColumnKey, number>;
 const DEFAULT_WIDTHS = Object.fromEntries(COLUMNS.map((c) => [c.key, c.width])) as ColumnWidths;
 
 /** Columns that need more than MIN_COL_WIDTH to show their editor. */
-const COLUMN_MIN_WIDTHS: Partial<Record<ColumnKey, number>> = { startDate: 150, dueDate: 150 };
+const COLUMN_MIN_WIDTHS: Partial<Record<ColumnKey, number>> = { startDate: 80, dueDate: 80 };
 
 function minWidthOf(key: ColumnKey) {
   return COLUMN_MIN_WIDTHS[key] ?? MIN_COL_WIDTH;
@@ -291,10 +339,11 @@ function clampWidth(w: number, key: ColumnKey) {
   return Math.round(Math.min(MAX_COL_WIDTH, Math.max(minWidthOf(key), w)));
 }
 
-function loadWidths(): ColumnWidths {
-  if (typeof window === "undefined") return DEFAULT_WIDTHS;
+/** Saved widths (JSON from localStorage) merged over the defaults. */
+function parseWidths(json: string | null): ColumnWidths {
+  if (!json) return DEFAULT_WIDTHS;
   try {
-    const saved = JSON.parse(localStorage.getItem(WIDTHS_STORAGE_KEY) ?? "{}") as Record<string, unknown>;
+    const saved = JSON.parse(json) as Record<string, unknown>;
     const widths = { ...DEFAULT_WIDTHS };
     for (const c of COLUMNS) {
       const w = saved[c.key];
@@ -305,6 +354,17 @@ function loadWidths(): ColumnWidths {
     return DEFAULT_WIDTHS;
   }
 }
+
+// We only read localStorage; nothing else needs to notify us of changes.
+const subscribeNoop = () => () => {};
+const readSavedWidths = () => localStorage.getItem(WIDTHS_STORAGE_KEY);
+const noSavedWidths = () => null;
+
+/** Shared classes for body cells. */
+const tdClass = "border-b border-r border-border-subtle p-0 align-middle last:border-r-0";
+
+/** Points are typed as digits only; 4 digits keeps them well inside the DB's integer range. */
+const POINTS_MAX_DIGITS = 4;
 
 const cellInputClass =
   "block w-full bg-transparent px-2 py-1.5 font-mono text-[11px] text-fg-primary outline-none placeholder:text-fg-muted/60 focus:bg-accent/5 focus:ring-1 focus:ring-inset focus:ring-accent disabled:cursor-default";
@@ -321,6 +381,10 @@ export function TaskSheetView({
   sprints = [],
   showBoard = false,
   refreshAfterSave = false,
+  canCreate = false,
+  boards = [],
+  sprintId,
+  defaultAssigneeId,
 }: {
   tasks: SheetTask[];
   workspaceId: string;
@@ -337,6 +401,14 @@ export function TaskSheetView({
    * pages, so other pages (sprint, workspace tasks) need this to stay current.
    */
   refreshAfterSave?: boolean;
+  /** Show the "new task" row at the top of the sheet. */
+  canCreate?: boolean;
+  /** Boards a new task can go on when there's no `boardId` (lists spanning boards). */
+  boards?: BoardInfo[];
+  /** Sprint new tasks are added to (sprint page). */
+  sprintId?: string;
+  /** Assignee preset on new tasks (e.g. the standup-focused member). */
+  defaultAssigneeId?: string;
 }) {
   const router = useRouter();
   const columns = showBoard ? COLUMNS : COLUMNS.filter((c) => c.key !== "board");
@@ -349,14 +421,19 @@ export function TaskSheetView({
   // In-flight save count per "taskId:field".
   const [pending, setPending] = useState<Record<string, number>>({});
   const [error, setError] = useState<string | null>(null);
-  const [today] = useState(localToday);
   const [prevTasks, setPrevTasks] = useState(tasks);
+  // Tasks created from the "new task" row that the server data doesn't include
+  // yet (or never will, e.g. when they don't match the current filters).
+  const [localTasks, setLocalTasks] = useState<SheetTask[]>([]);
 
   // Fresh server data arrived (e.g. after a save revalidated the page):
   // reconcile row order and drop overrides that are no longer in flight.
   if (tasks !== prevTasks) {
     setPrevTasks(tasks);
-    const ids = new Set(tasks.map((t) => t.id));
+    const serverIds = new Set(tasks.map((t) => t.id));
+    const stillLocal = localTasks.filter((t) => !serverIds.has(t.id));
+    if (stillLocal.length !== localTasks.length) setLocalTasks(stillLocal);
+    const ids = new Set([...serverIds, ...stillLocal.map((t) => t.id)]);
     const kept = order.filter((id) => ids.has(id));
     const keptSet = new Set(kept);
     const added = tasks.filter((t) => !keptSet.has(t.id)).map((t) => t.id);
@@ -373,7 +450,13 @@ export function TaskSheetView({
     setOverrides(nextOverrides);
   }
 
-  const taskById = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
+  // Server tasks plus locally created ones (server data wins once it has them).
+  const allTasks = useMemo(() => {
+    if (localTasks.length === 0) return tasks;
+    const serverIds = new Set(tasks.map((t) => t.id));
+    return [...localTasks.filter((t) => !serverIds.has(t.id)), ...tasks];
+  }, [tasks, localTasks]);
+  const taskById = useMemo(() => new Map(allTasks.map((t) => [t.id, t])), [allTasks]);
 
   const rows = useMemo(
     () =>
@@ -445,17 +528,86 @@ export function TaskSheetView({
     }
   }
 
+  /* ── New task row ── */
+  const [newTitle, setNewTitle] = useState("");
+  const [newBoardId, setNewBoardId] = useState(() => boards[0]?.id ?? "");
+  const [creating, setCreating] = useState(0);
+  const targetBoardId = boardId ?? (boards.some((b) => b.id === newBoardId) ? newBoardId : boards[0]?.id);
+  const showCreateRow = canCreate && !!targetBoardId;
+
+  async function createRow() {
+    const title = newTitle.replace(/[\r\n]+/g, " ").trim();
+    const board = targetBoardId;
+    if (!title || !board) return;
+
+    // Clear right away so several tasks can be typed in quick succession.
+    setNewTitle("");
+    setError(null);
+    setCreating((c) => c + 1);
+
+    const fd = new FormData();
+    fd.set("boardId", board);
+    fd.set("workspaceId", workspaceId);
+    fd.set("title", title);
+    if (sprintId) fd.set("sprintId", sprintId);
+    if (defaultAssigneeId) fd.append("assigneeIds", defaultAssigneeId);
+
+    let result: { error?: string; success?: boolean; newTaskId?: string } | undefined;
+    try {
+      result = await createTask(null, fd);
+    } catch {
+      result = { error: "Network error — task not created" };
+    }
+    setCreating((c) => c - 1);
+
+    const id = result?.newTaskId;
+    if (result?.error || !id) {
+      setError(`“${title}”: ${result?.error ?? "Task not created"}`);
+      // Give the title back so it can be retried (unless a new one was started).
+      setNewTitle((prev) => prev || title);
+      return;
+    }
+
+    // Show the new row right away, on top; the refresh brings in the server copy.
+    const assignee = defaultAssigneeId ? userMap.get(defaultAssigneeId) : undefined;
+    const sprint = sprintId ? sprintMap.get(sprintId) : undefined;
+    setLocalTasks((prev) => [
+      {
+        id,
+        title,
+        description: null,
+        status: "NOT_STARTED",
+        priority: "NONE",
+        points: null,
+        assignees: assignee ? [{ id: assignee.id, name: assignee.name, image: assignee.image }] : [],
+        tags: [],
+        sprints: sprint ? [sprint] : [],
+        boardId: board,
+        board: boards.find((b) => b.id === board),
+      },
+      ...prev,
+    ]);
+    setOrder((prev) => (prev.includes(id) ? prev : [id, ...prev]));
+    router.refresh();
+  }
+
   // Header sorting: none → asc → desc → none. Sorting is applied when the
   // header is clicked (like a spreadsheet), so rows don't jump while editing.
   const [sort, setSort] = useState<SheetSort | null>(null);
 
-  const [widths, setWidths] = useState<ColumnWidths>(loadWidths);
-  useEffect(() => {
-    localStorage.setItem(WIDTHS_STORAGE_KEY, JSON.stringify(widths));
-  }, [widths]);
+  // Saved widths are read via useSyncExternalStore so the server render and
+  // hydration both use the defaults (the server can't see localStorage);
+  // the saved widths apply right after hydration.
+  const savedWidthsJson = useSyncExternalStore(subscribeNoop, readSavedWidths, noSavedWidths);
+  const savedWidths = useMemo(() => parseWidths(savedWidthsJson), [savedWidthsJson]);
+  // Widths changed in this session; null until the first resize.
+  const [resizedWidths, setResizedWidths] = useState<ColumnWidths | null>(null);
+  const widths = resizedWidths ?? savedWidths;
 
   function resizeColumn(key: ColumnKey, width: number) {
-    setWidths((prev) => ({ ...prev, [key]: clampWidth(width, key) }));
+    const next = { ...widths, [key]: clampWidth(width, key) };
+    setResizedWidths(next);
+    localStorage.setItem(WIDTHS_STORAGE_KEY, JSON.stringify(next));
   }
 
   function toggleSort(key: ColumnKey) {
@@ -465,10 +617,10 @@ export function TaskSheetView({
 
     // Ties (and "no sort") fall back to the server order, i.e. the board's Sort control.
     if (!next) {
-      setOrder(tasks.map((t) => t.id));
+      setOrder(allTasks.map((t) => t.id));
       return;
     }
-    const serverIndex = new Map(tasks.map((t, i) => [t.id, i]));
+    const serverIndex = new Map(allTasks.map((t, i) => [t.id, i]));
     const names: NameLookups = {
       user: (id) => userMap.get(id)?.name ?? "",
       tag: (id) => tagMap.get(id)?.name ?? "",
@@ -576,11 +728,11 @@ export function TaskSheetView({
     find()?.focus();
   }
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && !showCreateRow) {
     return <p className="py-8 text-center text-xs text-fg-muted">No tasks found.</p>;
   }
 
-  const savingCount = Object.keys(pending).length;
+  const savingCount = Object.keys(pending).length + creating;
   const renderStart = Math.max(0, firstVisible - OVERSCAN);
   const renderEnd = Math.min(rows.length, lastVisible + 1 + OVERSCAN);
   const renderIndices: number[] = [];
@@ -680,24 +832,68 @@ export function TaskSheetView({
           </thead>
           <tbody
             onFocus={(e) => {
-              const id = (e.target as HTMLElement).closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId;
-              if (id && id !== focusedRowId) setFocusedRowId(id);
+              const id = (e.target as HTMLElement).closest<HTMLElement>("tr[data-row-id]")?.dataset.rowId ?? null;
+              if (id !== focusedRowId) setFocusedRowId(id);
             }}
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusedRowId(null);
             }}
           >
+            {showCreateRow && (
+              <tr className="group">
+                <td className="sticky left-0 z-10 border-b border-r border-border-subtle bg-bg-primary p-0 text-center align-middle text-fg-muted">
+                  <span className="flex items-center justify-center py-1.5">
+                    {creating > 0 ? <Loader2 size={11} className="animate-spin" /> : <Plus size={12} />}
+                  </span>
+                </td>
+                <td className={`sticky z-10 bg-bg-primary ${tdClass}`} style={{ left: INDEX_COL_WIDTH }}>
+                  <input
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        createRow();
+                      } else if (e.key === "Escape") {
+                        setNewTitle("");
+                        e.currentTarget.blur();
+                      }
+                    }}
+                    placeholder="New task…"
+                    aria-label="New task title"
+                    className="block w-full bg-transparent px-2 py-1.5 font-sans text-xs leading-4 text-fg-primary outline-none placeholder:text-fg-muted/60 focus:bg-accent/5 focus:ring-1 focus:ring-inset focus:ring-accent"
+                  />
+                </td>
+                {showBoard && (
+                  <td className={tdClass}>
+                    {!boardId && boards.length > 0 && (
+                      <div className="flex items-center overflow-hidden whitespace-nowrap px-2 py-1">
+                        <DropdownPicker
+                          portal
+                          value={targetBoardId!}
+                          onChange={setNewBoardId}
+                          options={boards.map((b) => ({ value: b.id, label: b.name }))}
+                        />
+                      </div>
+                    )}
+                  </td>
+                )}
+                <td colSpan={columns.length - (showBoard ? 2 : 1)} className={tdClass}>
+                  <span className="block truncate px-2 py-1.5 text-[10px] text-fg-muted">
+                    {newTitle.trim() ? "Press Enter to create · Esc to clear" : ""}
+                  </span>
+                </td>
+              </tr>
+            )}
             {renderIndices.map((rowIndex, i) => {
               const { task, values } = rows[rowIndex];
               // Rows skipped since the previously rendered one are replaced by a spacer.
               const gap = offsets[rowIndex] - offsets[i === 0 ? 0 : renderIndices[i - 1] + 1];
               const rowSaving = Object.keys(pending).some((k) => k.startsWith(`${task.id}:`));
-              const overdue = !!values.dueDate && values.dueDate < today && values.status !== "COMPLETED";
               const cellProps = (col: number) => ({
                 "data-sheet-cell": `${rowIndex}:${col}`,
                 onNavigate: (from: HTMLElement, dir: 1 | -1) => focusCell(from, rowIndex + dir, col),
               });
-              const tdClass = "border-b border-r border-border-subtle p-0 align-middle last:border-r-0";
 
               return (
                 <Fragment key={task.id}>
@@ -906,9 +1102,9 @@ export function TaskSheetView({
                     <td className={tdClass}>
                       <SheetDateCell
                         {...cellProps(6)}
-                        clearTitle="Clear start date"
                         value={values.startDate}
                         disabled={!canEdit}
+                        onInvalid={() => setError(`“${values.title}”: Enter the start date as ${DATE_TEXT_FORMAT}`)}
                         onCommit={(startDate) => {
                           if (startDate && values.dueDate && startDate > values.dueDate) {
                             setError(`“${values.title}”: Start date must be on or before due date`);
@@ -923,10 +1119,9 @@ export function TaskSheetView({
                     <td className={tdClass}>
                       <SheetDateCell
                         {...cellProps(7)}
-                        clearTitle="Clear due date"
                         value={values.dueDate}
                         disabled={!canEdit}
-                        overdue={overdue}
+                        onInvalid={() => setError(`“${values.title}”: Enter the due date as ${DATE_TEXT_FORMAT}`)}
                         onCommit={(dueDate) => {
                           if (dueDate && values.startDate && values.startDate > dueDate) {
                             setError(`“${values.title}”: Due date must be on or after start date`);
@@ -939,24 +1134,21 @@ export function TaskSheetView({
 
                     {/* Points */}
                     <td className={tdClass}>
-                      <InputCell
+                      <PointsCell
                         {...cellProps(8)}
-                        type="number"
-                        value={values.points == null ? "" : String(values.points)}
+                        value={values.points}
                         disabled={!canEdit}
-                        placeholder="—"
-                        className="text-right"
-                        onCommit={(raw) => {
-                          const trimmed = raw.trim();
-                          if (trimmed === "") return void commit(task, values, "points", null);
-                          const n = Number(trimmed);
-                          if (!Number.isInteger(n) || n < 0) {
-                            setError(`“${values.title}”: Points must be a non-negative integer`);
-                            return false;
-                          }
-                          // Server treats 0 as "no points".
-                          commit(task, values, "points", n || null);
-                        }}
+                        onCommit={(points) => void commit(task, values, "points", points)}
+                      />
+                    </td>
+
+                    {/* Comments (read-only) */}
+                    <td className={tdClass}>
+                      <CommentsCell
+                        data-sheet-cell={`${rowIndex}:10`}
+                        taskId={task.id}
+                        count={task.commentCount ?? 0}
+                        taskHref={`/w/${workspaceId}/b/${task.boardId ?? task.board?.id ?? boardId}/t/${task.id}`}
                       />
                     </td>
                   </tr>
@@ -1088,7 +1280,7 @@ function ColumnResizeHandle({
 /**
  * Wrapping title cell: a textarea that grows to fit its text. An invisible
  * copy of the text in the same grid cell sets the height, so it also reflows
- * when the column is resized. Same keys as InputCell (Enter moves down and
+ * when the column is resized. Same keys as the other text cells (Enter moves down and
  * never inserts a newline; Escape cancels).
  */
 function TitleCell({
@@ -1282,53 +1474,59 @@ function DescriptionCell({
 }
 
 /**
- * Text / number / date cell. Edits locally, commits on blur or Enter.
+ * Points cell: a text field that only accepts digits (a type="number" input
+ * lets through "-", "e", "." and reports unparseable text as "", which read
+ * as "clear the points"). Commits on blur / Enter; empty clears the value.
  * Enter / Shift+Enter move to the cell below / above; Escape cancels.
  * `onCommit` may return false to reject the value and restore the old one.
  */
-function InputCell({
+function PointsCell({
   value,
   onCommit,
   onNavigate,
-  type = "text",
   disabled,
-  placeholder,
-  className = "",
   "data-sheet-cell": dataCell,
 }: {
-  value: string;
-  onCommit: (value: string) => boolean | void;
+  value: number | null;
+  onCommit: (value: number | null) => boolean | void;
   onNavigate: (from: HTMLElement, dir: 1 | -1) => void;
-  type?: "text" | "number";
   disabled?: boolean;
-  placeholder?: string;
-  className?: string;
   "data-sheet-cell": string;
 }) {
   const cancelled = useRef(false);
+  const display = value == null ? "" : String(value);
 
   return (
     <input
       // Remount when the underlying value changes so the draft resets to it.
-      key={value}
-      type={type}
-      defaultValue={value}
+      key={display}
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      maxLength={POINTS_MAX_DIGITS}
+      defaultValue={display}
       disabled={disabled}
-      placeholder={placeholder}
-      min={type === "number" ? 0 : undefined}
-      step={type === "number" ? 1 : undefined}
+      placeholder="—"
+      aria-label="Points"
       data-sheet-cell={dataCell}
-      className={`${cellInputClass} ${type === "number" ? "[appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none" : ""} ${className}`}
+      className={`${cellInputClass} text-right`}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        const digits = el.value.replace(/\D/g, "");
+        if (digits === el.value) return;
+        // Drop the rejected characters, keeping the caret where it was.
+        const caret = (el.selectionStart ?? el.value.length) - (el.value.length - digits.length);
+        el.value = digits;
+        el.setSelectionRange(Math.max(0, caret), Math.max(0, caret));
+      }}
       onFocus={() => {
         cancelled.current = false;
       }}
       onBlur={(e) => {
-        if (cancelled.current) {
-          e.currentTarget.value = value;
-          return;
-        }
-        if (e.currentTarget.value === value) return;
-        if (onCommit(e.currentTarget.value) === false) e.currentTarget.value = value;
+        const el = e.currentTarget;
+        // Server treats 0 as "no points"; leading zeros are dropped.
+        const next = el.value === "" ? null : Number(el.value) || null;
+        if (cancelled.current || next === value || onCommit(next) === false) el.value = display;
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
@@ -1346,85 +1544,293 @@ function InputCell({
 }
 
 /**
- * Date cell: calendar icon, date input and a clear (X) button, styled like the
- * task view's due date. Edits a local draft and saves on
- * blur (typing a date fires change events for partial years), or right away
- * when cleared. Enter / Shift+Enter move down / up; Escape cancels.
+ * Date cell: a plain text field in MM-DD-YYYY (no calendar picker). Digits are
+ * shaped into the format as you type; pasted dates with "/" or "." also work.
+ * Commits a "YYYY-MM-DD" value on blur / Enter, or "" when emptied.
+ * Enter / Shift+Enter move down / up; Escape cancels.
+ * `onCommit` may return false to reject the value and restore the old one.
  */
 function SheetDateCell({
   value,
   onCommit,
+  onInvalid,
   onNavigate,
   disabled,
-  overdue,
-  clearTitle,
   "data-sheet-cell": dataCell,
 }: {
-  value: string;
+  value: string; // "YYYY-MM-DD" or ""
   onCommit: (value: string) => boolean | void;
+  onInvalid: () => void;
   onNavigate: (from: HTMLElement, dir: 1 | -1) => void;
   disabled?: boolean;
-  overdue?: boolean;
-  clearTitle: string;
   "data-sheet-cell": string;
 }) {
-  const [draft, setDraft] = useState(value);
-  const [prevValue, setPrevValue] = useState(value);
-  if (value !== prevValue) {
-    setPrevValue(value);
-    setDraft(value);
-  }
   const cancelled = useRef(false);
+  const display = formatDateText(value);
 
-  function save(next: string) {
-    if (next === value) return;
-    if (onCommit(next) === false) setDraft(value);
+  return (
+    <input
+      // Remount when the underlying value changes so the draft resets to it.
+      key={value}
+      type="text"
+      inputMode="numeric"
+      autoComplete="off"
+      maxLength={10}
+      defaultValue={display}
+      disabled={disabled}
+      placeholder={disabled ? "" : DATE_TEXT_FORMAT}
+      data-sheet-cell={dataCell}
+      className={cellInputClass}
+      onInput={(e) => {
+        const el = e.currentTarget;
+        const raw = el.value;
+        // A complete date with separators (typed or pasted): normalize it.
+        const parsed = /[/.]/.test(raw) ? parseDateText(raw) : null;
+        if (parsed) {
+          el.value = formatDateText(parsed);
+          return;
+        }
+        // Only reshape while typing at the end, so editing mid-text keeps the caret put.
+        if (el.selectionStart === raw.length) el.value = maskDateText(raw);
+      }}
+      onFocus={() => {
+        cancelled.current = false;
+      }}
+      onBlur={(e) => {
+        const el = e.currentTarget;
+        if (cancelled.current) {
+          el.value = display;
+          return;
+        }
+        if (el.value.trim() === display) {
+          el.value = display;
+          return;
+        }
+        const next = parseDateText(el.value);
+        if (next === null) {
+          onInvalid();
+          el.value = display;
+          return;
+        }
+        if (next === value) {
+          el.value = display;
+          return;
+        }
+        if (onCommit(next) === false) el.value = display;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          // Moving focus blurs this input, which commits it.
+          onNavigate(e.currentTarget, e.shiftKey ? -1 : 1);
+          if (document.activeElement === e.currentTarget) e.currentTarget.blur();
+        } else if (e.key === "Escape") {
+          cancelled.current = true;
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
+}
+
+type SheetComment = {
+  id: string;
+  text: string;
+  createdAt: Date | string;
+  user: { id: string; name: string | null; image: string | null };
+};
+
+function formatCommentTime(d: Date | string): string {
+  const date = new Date(d);
+  return `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+}
+
+/**
+ * Comment count for a row; click to read the thread in a popover. Comments
+ * are fetched when the popover opens, so the sheet itself only loads counts.
+ * (Portaled so the sheet's scroll container can't clip it.)
+ */
+function CommentsCell({
+  taskId,
+  count,
+  taskHref,
+  "data-sheet-cell": dataCell,
+}: {
+  taskId: string;
+  count: number;
+  taskHref: string;
+  "data-sheet-cell": string;
+}) {
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
+  const [comments, setComments] = useState<SheetComment[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const requestId = useRef(0);
+
+  // The count changed on the server (comment added / deleted): drop the cached thread.
+  const [prevCount, setPrevCount] = useState(count);
+  if (count !== prevCount) {
+    setPrevCount(count);
+    setComments(null);
+  }
+
+  const close = (refocus = false) => {
+    setAnchor(null);
+    if (refocus) triggerRef.current?.focus();
+  };
+
+  async function load() {
+    const id = ++requestId.current;
+    setLoading(true);
+    setLoadError(null);
+    let result: Awaited<ReturnType<typeof getTaskComments>>;
+    try {
+      result = await getTaskComments(taskId);
+    } catch {
+      result = { error: "Network error — couldn't load comments" };
+    }
+    if (id !== requestId.current) return; // a newer request superseded this one
+    setLoading(false);
+    if ("error" in result) setLoadError(result.error ?? "Couldn't load comments");
+    else setComments(result.comments);
+  }
+
+  useEffect(() => {
+    if (!anchor) return;
+    function onPointerDown(e: MouseEvent) {
+      const target = e.target as Node;
+      if (panelRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
+      setAnchor(null);
+    }
+    function onScroll(e: Event) {
+      if (panelRef.current?.contains(e.target as Node)) return;
+      setAnchor(null);
+    }
+    function onResize() {
+      setAnchor(null);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [anchor]);
+
+  // Start at the newest comment.
+  useEffect(() => {
+    if (anchor && comments && listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+  }, [anchor, comments]);
+
+  const shown = comments?.length ?? count;
+
+  const PANEL_WIDTH = 340;
+  const PANEL_MAX_HEIGHT = 360;
+  let panelStyle: React.CSSProperties | undefined;
+  if (anchor) {
+    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - PANEL_WIDTH - 8));
+    const openUp = anchor.bottom + PANEL_MAX_HEIGHT > window.innerHeight && anchor.top > PANEL_MAX_HEIGHT;
+    panelStyle = openUp
+      ? { left, bottom: window.innerHeight - anchor.top + 2, width: PANEL_WIDTH, maxHeight: PANEL_MAX_HEIGHT }
+      : { left, top: anchor.bottom + 2, width: PANEL_WIDTH, maxHeight: PANEL_MAX_HEIGHT };
   }
 
   return (
-    <div className="flex items-center gap-1.5 px-2 py-0.5">
-      <Calendar size={10} className="shrink-0 text-fg-muted" />
-      <input
-        type="date"
-        value={draft}
-        disabled={disabled}
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
         data-sheet-cell={dataCell}
-        onChange={(e) => setDraft(e.target.value)}
-        onFocus={() => {
-          cancelled.current = false;
+        title={shown > 0 ? `${shown} comment${shown !== 1 ? "s" : ""}` : "No comments"}
+        aria-label={shown > 0 ? `Show ${shown} comment${shown !== 1 ? "s" : ""}` : "Show comments"}
+        onClick={(e) => {
+          if (anchor) return close();
+          setAnchor(e.currentTarget.getBoundingClientRect());
+          load();
         }}
-        onBlur={() => {
-          if (cancelled.current) setDraft(value);
-          else save(draft);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            onNavigate(e.currentTarget, e.shiftKey ? -1 : 1);
-            if (document.activeElement === e.currentTarget) e.currentTarget.blur();
-          } else if (e.key === "Escape") {
-            cancelled.current = true;
-            e.currentTarget.blur();
-          }
-        }}
-        className={`w-full rounded border border-border bg-bg-primary px-1.5 py-1 font-mono text-[11px] text-fg-primary focus:border-accent focus:outline-none disabled:opacity-60 ${
-          overdue ? "text-red-400!" : ""
+        className={`group/comments flex h-full min-h-[30px] w-full cursor-pointer items-center gap-1.5 px-2 py-1 text-left font-mono text-[11px] outline-none focus:bg-accent/5 focus:ring-1 focus:ring-inset focus:ring-accent ${
+          anchor ? "bg-accent/5 ring-1 ring-inset ring-accent" : ""
         }`}
-      />
-      {draft && !disabled && (
-        <button
-          type="button"
-          onClick={() => {
-            setDraft("");
-            save("");
-          }}
-          className="cursor-pointer shrink-0 rounded p-0.5 text-fg-muted hover:text-red-400"
-          title={clearTitle}
-        >
-          <X size={10} />
-        </button>
-      )}
-    </div>
+      >
+        {shown > 0 ? (
+          <>
+            <MessageSquare size={11} className="shrink-0 text-accent" />
+            <span className="text-fg-secondary">{shown}</span>
+          </>
+        ) : (
+          <MessageSquare size={11} className="shrink-0 text-fg-muted opacity-0 group-hover/comments:opacity-40" />
+        )}
+      </button>
+
+      {anchor &&
+        createPortal(
+          <div
+            ref={panelRef}
+            style={panelStyle}
+            className="fixed z-50 flex flex-col overflow-hidden rounded-md border border-border bg-bg-elevated shadow-lg"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
+                close(true);
+              }
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border px-2.5 py-1.5">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-fg-secondary">
+                <MessageSquare size={11} className="text-accent" />
+                Comments
+                <span className="text-fg-muted">({shown})</span>
+                {loading && comments && <Loader2 size={10} className="animate-spin text-fg-muted" />}
+              </span>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => close(true)}
+                className="cursor-pointer rounded p-0.5 text-fg-muted hover:bg-bg-secondary hover:text-fg-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+                aria-label="Close comments"
+              >
+                <X size={11} />
+              </button>
+            </div>
+
+            <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+              {comments === null && loading && (
+                <p className="flex items-center gap-1.5 text-[11px] text-fg-muted">
+                  <Loader2 size={11} className="animate-spin" />
+                  Loading comments…
+                </p>
+              )}
+              {loadError && <p className="text-[11px] text-red-400">{loadError}</p>}
+              {comments?.length === 0 && <p className="text-[11px] text-fg-muted">No comments yet.</p>}
+              {comments?.map((c) => (
+                <div key={c.id} className="rounded-md border border-border-subtle bg-bg-primary/60 p-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <UserAvatar name={c.user.name} image={c.user.image} size={16} />
+                    <span className="truncate text-[11px] font-medium text-fg-primary">{c.user.name ?? "Unknown"}</span>
+                    <span className="shrink-0 text-[10px] text-fg-muted">{formatCommentTime(c.createdAt)}</span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap wrap-break-word text-xs text-fg-secondary">
+                    <Linkify text={c.text} />
+                  </p>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-border px-2.5 py-1.5 text-[10px]">
+              <Link href={taskHref} className="inline-flex items-center gap-1 text-fg-muted transition-colors hover:text-accent">
+                Open task to reply
+                <ArrowUpRight size={10} />
+              </Link>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }
 

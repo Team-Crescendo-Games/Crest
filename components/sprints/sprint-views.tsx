@@ -166,6 +166,10 @@ export function SprintViews({
           sprints={sprints}
           showBoard
           refreshAfterSave
+          canCreate={canCreate}
+          boards={boards}
+          sprintId={sprintId}
+          defaultAssigneeId={assigneeId}
         />
       ) : view === "timeline" && hasTimeline ? (
         <SprintTimeline

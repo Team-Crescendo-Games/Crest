@@ -12,6 +12,10 @@ interface Props {
   pageSize: number;
   total: number;
   canEdit: boolean;
+  /** Show the sheet's "new task" row. */
+  canCreate?: boolean;
+  /** Boards a new task can be created on. */
+  boards?: { id: string; name: string }[];
   members: { id: string; name: string | null; email?: string | null; image?: string | null }[];
   tags: { id: string; name: string; color: string | null }[];
   sprints: { id: string; title: string }[];
@@ -21,7 +25,19 @@ interface Props {
  * Workspace task list: the spreadsheet view for one server-side page of
  * results, with URL-driven pagination above and below.
  */
-export function TaskSearchList({ tasks, workspaceId, page, pageSize, total, canEdit, members, tags, sprints }: Props) {
+export function TaskSearchList({
+  tasks,
+  workspaceId,
+  page,
+  pageSize,
+  total,
+  canEdit,
+  canCreate = false,
+  boards,
+  members,
+  tags,
+  sprints,
+}: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -57,6 +73,8 @@ export function TaskSearchList({ tasks, workspaceId, page, pageSize, total, canE
         sprints={sprints}
         showBoard
         refreshAfterSave
+        canCreate={canCreate}
+        boards={boards}
       />
       {pagination && <div className="mt-3">{pagination}</div>}
     </div>

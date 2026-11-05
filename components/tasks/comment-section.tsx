@@ -140,7 +140,7 @@ function CommentItem({ comment, isOwn }: { comment: Comment; isOwn: boolean }) {
 
 const URL_REGEX = /(https?:\/\/[^\s<]+|www\.[^\s<]+)/g;
 
-function Linkify({ text }: { text: string }) {
+export function Linkify({ text }: { text: string }) {
   const parts = text.split(URL_REGEX);
   return (
     <>

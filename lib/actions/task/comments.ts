@@ -75,3 +75,30 @@ export async function deleteComment(_prev: unknown, formData: FormData) {
   revalidateTask(comment.task.board.workspaceId, comment.task.board.id, comment.taskId);
   return { success: true };
 }
+
+// ─── Read (list view popover) ───────────────────────────────────────────────
+
+/** All comments on a task, oldest first. */
+export async function getTaskComments(taskId: string) {
+  const session = await auth();
+  if (!session?.user?.id) return { error: "Unauthorized" };
+  if (!taskId) return { error: "Task not found" };
+
+  try {
+    await requireTaskMembership(session.user.id, taskId);
+  } catch {
+    return { error: "Not authorized" };
+  }
+
+  const comments = await prisma.comment.findMany({
+    where: { taskId },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      text: true,
+      createdAt: true,
+      user: { select: { id: true, name: true, image: true } },
+    },
+  });
+  return { comments };
+}

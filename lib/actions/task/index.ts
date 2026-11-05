@@ -19,7 +19,7 @@ export {
 
 export { updateTaskAssignees, updateTaskTags, updateTaskSprints, setTaskParent } from "./relations";
 
-export { addComment, deleteComment } from "./comments";
+export { addComment, deleteComment, getTaskComments } from "./comments";
 
 export { addSubtask, removeSubtask, getSubtasks, getAvailableSubtasks } from "./subtasks";
 
