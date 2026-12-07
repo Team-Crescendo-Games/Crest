@@ -1,13 +1,14 @@
 "use client";
 
-import { useActionState, useState, useEffect, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, useCallback, lazy, Suspense } from "react";
 import { useRouter } from "next/navigation";
-import { updateTask, getFlowGraphTasks } from "@/lib/actions/task";
+import { getFlowGraphTasks } from "@/lib/actions/task";
 import { TaskActions, FlowModeButton } from "./task-actions";
 import { DeleteTaskButton } from "./delete-task-button";
 import { DescriptionField } from "./description-field";
 import { AssigneeEditor } from "./assignee-editor";
 import { TagEditor } from "./tag-editor";
+import { TaskBreadcrumb } from "./task-breadcrumb";
 import { TaskEditSidebar } from "./task-edit-sidebar";
 import type { TaskStatus, TaskPriority } from "@/prisma/generated/prisma/enums";
 import type { TaskFormData } from "@/lib/types/task";
@@ -15,6 +16,34 @@ import type { TaskFormData } from "@/lib/types/task";
 const FlowCanvas = lazy(() => import("@/components/workspace/flow-view").then((m) => ({ default: m.FlowCanvas })));
 
 type TaskData = TaskFormData;
+
+type TaskFields = {
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate: string;
+  points: string;
+  boardId: string;
+  assigneeIds: string[];
+  tagIds: string[];
+  sprintIds: string[];
+};
+
+function serializeFields(f: TaskFields) {
+  return JSON.stringify([
+    f.title.trim(),
+    f.description.trim(),
+    f.status,
+    f.priority,
+    f.dueDate,
+    f.points,
+    f.boardId,
+    [...f.assigneeIds].sort(),
+    [...f.tagIds].sort(),
+    [...f.sprintIds].sort(),
+  ]);
+}
 
 interface Props {
   task: TaskData;
@@ -30,6 +59,7 @@ interface Props {
   taskSprints: { id: string; title: string }[];
   workspaceId: string;
   boardId: string;
+  boardName: string;
   authorId: string;
   authorName: string | null;
   authorImage: string | null;
@@ -47,6 +77,7 @@ export function TaskEditForm({
   taskSprints,
   workspaceId,
   boardId,
+  boardName,
   authorId,
   authorName,
   authorImage,
@@ -95,71 +126,126 @@ export function TaskEditForm({
     };
   }, [flowOpen, task.id, workspaceId, flowRefetchKey]);
 
-  const [state, formAction, pending] = useActionState(async (prev: unknown, formData: FormData) => {
-    const result = await updateTask(prev, formData);
-    if (result?.success && result.newBoardId) {
-      router.push(`/w/${workspaceId}/b/${result.newBoardId}/t/${task.id}`);
-    }
-    return result;
-  }, null);
+  const fields = {
+    title,
+    description,
+    status,
+    priority,
+    dueDate,
+    points,
+    boardId: selectedBoardId,
+    assigneeIds,
+    tagIds,
+    sprintIds,
+  };
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const latestFields = useRef(fields);
+  const savedSnapshot = useRef(serializeFields({ ...task, description: task.description ?? "", points: task.points?.toString() ?? "" }));
+  const isMounted = useRef(false);
 
-  const isDirty =
-    title !== task.title ||
-    description !== (task.description ?? "") ||
-    status !== task.status ||
-    priority !== task.priority ||
-    dueDate !== task.dueDate ||
-    points !== (task.points?.toString() ?? "") ||
-    selectedBoardId !== task.boardId ||
-    JSON.stringify(assigneeIds.slice().sort()) !== JSON.stringify(task.assigneeIds.slice().sort()) ||
-    JSON.stringify(tagIds.slice().sort()) !== JSON.stringify(task.tagIds.slice().sort()) ||
-    JSON.stringify(sprintIds.slice().sort()) !== JSON.stringify(task.sprintIds.slice().sort());
+  useEffect(() => {
+    latestFields.current = fields;
+  });
 
-  function reset() {
-    setTitle(task.title);
-    setDescription(task.description ?? "");
-    setStatus(task.status);
-    setPriority(task.priority);
-    setDueDate(task.dueDate);
-    setPoints(task.points?.toString() ?? "");
-    setAssigneeIds(task.assigneeIds);
-    setTagIds(task.tagIds);
-    setSelectedBoardId(task.boardId);
-    setSprintIds(task.sprintIds);
-  }
+  const saveChanges = useCallback(
+    ({ keepalive = false } = {}) => {
+      const payload = { ...latestFields.current, title: latestFields.current.title.trim() || task.title };
+      const snapshot = serializeFields(payload);
+      const previousSnapshot = savedSnapshot.current;
+      if (snapshot === previousSnapshot) return;
+      savedSnapshot.current = snapshot;
 
-  const formId = `task-edit-${task.id}`;
+      const formData = new FormData();
+      formData.set("workspaceId", workspaceId);
+      formData.set("title", payload.title);
+      formData.set("description", payload.description);
+      formData.set("status", payload.status);
+      formData.set("priority", payload.priority);
+      formData.set("dueDate", payload.dueDate);
+      formData.set("points", payload.points);
+      formData.set("boardId", payload.boardId);
+      for (const id of payload.assigneeIds) formData.append("assigneeIds", id);
+      for (const id of payload.tagIds) formData.append("tagIds", id);
+      for (const id of payload.sprintIds) formData.append("sprintIds", id);
+
+      fetch(`/api/tasks/${task.id}`, { method: "PATCH", body: formData, keepalive })
+        .then(async (res) => {
+          const result: { success?: boolean; error?: string; newBoardId?: string } | null = await res
+            .json()
+            .catch(() => null);
+          if (!res.ok || !result?.success) throw new Error(result?.error ?? "Could not save changes");
+          if (!isMounted.current) {
+            router.refresh();
+            return;
+          }
+          setSaveError(null);
+          if (result.newBoardId) {
+            router.replace(`/w/${workspaceId}/b/${result.newBoardId}/t/${task.id}`);
+          } else {
+            router.refresh();
+          }
+        })
+        .catch((err: Error) => {
+          if (savedSnapshot.current === snapshot) savedSnapshot.current = previousSnapshot;
+          if (isMounted.current) setSaveError(err.message);
+          else console.error("Failed to save task", err);
+        });
+    },
+    [router, task.id, task.title, workspaceId],
+  );
+
+  // Writes happen once, when the user leaves the view: closing the modal,
+  // navigating elsewhere, switching tabs, or closing the page.
+  useEffect(() => {
+    isMounted.current = true;
+    const saveOnHide = () => {
+      if (document.visibilityState === "hidden") saveChanges({ keepalive: true });
+    };
+    const saveOnPageHide = () => saveChanges({ keepalive: true });
+    document.addEventListener("visibilitychange", saveOnHide);
+    window.addEventListener("pagehide", saveOnPageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", saveOnHide);
+      window.removeEventListener("pagehide", saveOnPageHide);
+      isMounted.current = false;
+      saveChanges();
+    };
+  }, [saveChanges]);
 
   return (
     <>
-      {/* Hidden form that carries all state */}
-      <form id={formId} action={formAction} className="hidden">
-        <input type="hidden" name="taskId" value={task.id} />
-        <input type="hidden" name="workspaceId" value={workspaceId} />
-        <input type="hidden" name="title" value={title} />
-        <input type="hidden" name="description" value={description} />
-        <input type="hidden" name="status" value={status} />
-        <input type="hidden" name="priority" value={priority} />
-        <input type="hidden" name="dueDate" value={dueDate} />
-        <input type="hidden" name="points" value={points} />
-        <input type="hidden" name="boardId" value={selectedBoardId} />
-        {assigneeIds.map((id) => (
-          <input key={id} type="hidden" name="assigneeIds" value={id} />
-        ))}
-        {tagIds.map((id) => (
-          <input key={id} type="hidden" name="tagIds" value={id} />
-        ))}
-        {sprintIds.map((id) => (
-          <input key={id} type="hidden" name="sprintIds" value={id} />
-        ))}
-      </form>
+      <div className="-mt-2.5 mb-4 flex items-center justify-between gap-3 pr-8">
+        <TaskBreadcrumb boardName={boardName} boardHref={`/w/${workspaceId}/b/${boardId}`} />
+        <div className="flex items-center gap-2">
+          <TaskActions
+            taskId={task.id}
+            workspaceId={workspaceId}
+            boardId={boardId}
+            source={{
+              title: task.title,
+              description: task.description,
+              status: task.status,
+              priority: task.priority,
+              dueDate: task.dueDate,
+              points: task.points,
+              assigneeIds: task.assigneeIds,
+              tagIds: task.tagIds,
+              sprintIds: task.sprintIds,
+            }}
+            members={members}
+            tags={tags}
+            sprints={sprints}
+          />
 
-      {/* Two-column layout */}
-      <div className="grid gap-6 lg:grid-cols-[1fr_240px]">
-        {/* ── Left column: main content ── */}
+          <FlowModeButton active={flowOpen} onToggle={() => setFlowOpen((v) => !v)} />
+
+          <DeleteTaskButton taskId={task.id} workspaceId={workspaceId} boardId={boardId} />
+        </div>
+      </div>
+
+      <div className="grid gap-8 lg:grid-cols-[1fr_200px]">
         <div className="min-w-0 space-y-4">
-          {state?.success && <div className="alert-success">Task updated.</div>}
-          {state?.error && <div className="alert-error">{state.error}</div>}
+          {saveError && <div className="alert-error">{saveError}</div>}
 
           <textarea
             value={title}
@@ -169,30 +255,24 @@ export function TaskEditForm({
               el.style.height = "auto";
               el.style.height = `${el.scrollHeight}px`;
             }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+            onBlur={() => {
+              if (!title.trim()) setTitle(task.title);
+            }}
             ref={(el) => {
               if (el) {
                 el.style.height = "auto";
                 el.style.height = `${el.scrollHeight}px`;
               }
             }}
-            required
             rows={1}
-            className="block w-full resize-none overflow-hidden rounded-md border border-border bg-bg-primary px-3 py-2 font-mono text-base font-semibold leading-snug text-fg-primary transition-colors focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent/50"
+            placeholder="Task title"
+            className="block w-full resize-none overflow-hidden bg-transparent font-mono text-xl font-semibold leading-snug text-fg-primary placeholder-fg-muted outline-none"
           />
 
           <DescriptionField value={description} onChange={setDescription} />
-
-          <div>
-            <label className="block text-[11px] font-medium text-fg-muted">Points</label>
-            <input
-              type="number"
-              min={0}
-              value={points}
-              onChange={(e) => setPoints(e.target.value)}
-              className="mt-1 block w-24 rounded-md border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary focus:border-accent focus:outline-none"
-              placeholder="—"
-            />
-          </div>
 
           <AssigneeEditor
             members={members}
@@ -204,59 +284,8 @@ export function TaskEditForm({
           />
 
           {tags.length > 0 && <TagEditor tags={tags} selectedTagIds={tagIds} onChange={setTagIds} />}
-
-          {/* Action row */}
-          <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">
-            <button
-              type="submit"
-              form={formId}
-              disabled={pending || !isDirty}
-              className={`cursor-pointer rounded-md px-4 py-2 text-xs font-medium transition-all ${
-                isDirty
-                  ? "bg-accent text-bg-primary hover:bg-accent-emphasis disabled:opacity-50"
-                  : "bg-bg-secondary text-fg-muted cursor-not-allowed"
-              }`}
-            >
-              {pending ? "Saving..." : "Save Changes"}
-            </button>
-
-            {isDirty && (
-              <button
-                type="button"
-                onClick={reset}
-                className="cursor-pointer rounded-md border border-border px-4 py-2 text-xs font-medium text-fg-muted transition-colors hover:border-accent/30 hover:text-fg-secondary"
-              >
-                Reset
-              </button>
-            )}
-
-            <TaskActions
-              taskId={task.id}
-              workspaceId={workspaceId}
-              boardId={boardId}
-              source={{
-                title: task.title,
-                description: task.description,
-                status: task.status,
-                priority: task.priority,
-                dueDate: task.dueDate,
-                points: task.points,
-                assigneeIds: task.assigneeIds,
-                tagIds: task.tagIds,
-                sprintIds: task.sprintIds,
-              }}
-              members={members}
-              tags={tags}
-              sprints={sprints}
-            />
-
-            <FlowModeButton active={flowOpen} onToggle={() => setFlowOpen((v) => !v)} />
-
-            <DeleteTaskButton taskId={task.id} workspaceId={workspaceId} boardId={boardId} />
-          </div>
         </div>
 
-        {/* ── Right column: sidebar metadata ── */}
         <TaskEditSidebar
           status={status}
           onStatusChange={setStatus}
@@ -264,6 +293,8 @@ export function TaskEditForm({
           onPriorityChange={setPriority}
           dueDate={dueDate}
           onDueDateChange={setDueDate}
+          points={points}
+          onPointsChange={setPoints}
           authorId={authorId}
           authorName={authorName}
           authorImage={authorImage}

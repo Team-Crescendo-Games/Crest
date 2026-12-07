@@ -105,8 +105,13 @@ body {
 
 /* ─── Markdown prose in task description ───────────────────────────────── */
 
+.prose-description p,
+.prose-description li {
+  white-space: pre-wrap;
+}
+
 .prose-description p {
-  margin-bottom: 0.5em;
+  margin-bottom: 1lh;
 }
 
 .prose-description p:last-child {

@@ -2,7 +2,6 @@ import { auth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { notFound } from "next/navigation";
 import { TaskEditForm } from "@/components/tasks/task-edit-form";
-import { TaskBreadcrumb } from "@/components/tasks/task-breadcrumb";
 import { CommentSection } from "@/components/tasks/comment-section";
 import { ActivityLog } from "@/components/tasks/activity-log";
 import { AttachmentSection } from "@/components/workspace/attachment-section";
@@ -113,11 +112,9 @@ export default async function TaskDetailPage({
   return (
     <div className="relative">
       <div className="mx-auto max-w-3xl">
-        {/* Breadcrumb */}
-        <TaskBreadcrumb boardName={task.board.name} boardHref={`/w/${workspaceId}/b/${boardId}`} />
-
         {/* Unified form renders both columns */}
         <TaskEditForm
+          key={task.id}
           task={{
             id: task.id,
             title: task.title,
@@ -138,6 +135,7 @@ export default async function TaskDetailPage({
           taskSprints={task.sprints}
           workspaceId={workspaceId}
           boardId={boardId}
+          boardName={task.board.name}
           authorId={task.author.id}
           authorName={task.author.name}
           authorImage={task.author.image}

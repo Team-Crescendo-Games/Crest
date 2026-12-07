@@ -23,6 +23,8 @@ export interface TaskEditSidebarProps {
   onPriorityChange: (v: TaskPriority) => void;
   dueDate: string;
   onDueDateChange: (v: string) => void;
+  points: string;
+  onPointsChange: (v: string) => void;
   authorId: string;
   authorName: string | null;
   authorImage: string | null;
@@ -53,6 +55,8 @@ export function TaskEditSidebar({
   onPriorityChange,
   dueDate,
   onDueDateChange,
+  points,
+  onPointsChange,
   authorId,
   authorName,
   authorImage,
@@ -99,7 +103,7 @@ export function TaskEditSidebar({
             type="date"
             value={dueDate}
             onChange={(e) => onDueDateChange(e.target.value)}
-            className="w-full rounded border border-border bg-bg-primary px-1.5 py-1 font-mono text-[11px] text-fg-primary focus:border-accent focus:outline-none"
+            className={`w-full cursor-pointer bg-transparent font-mono text-[11px] outline-none ${dueDate ? "text-fg-primary" : "text-fg-muted"}`}
           />
           {dueDate && (
             <button
@@ -112,6 +116,17 @@ export function TaskEditSidebar({
             </button>
           )}
         </div>
+      </SidebarBlock>
+
+      <SidebarBlock label="Points">
+        <input
+          type="number"
+          min={0}
+          value={points}
+          onChange={(e) => onPointsChange(e.target.value)}
+          placeholder="—"
+          className="w-full bg-transparent font-mono text-[11px] text-fg-primary placeholder-fg-muted outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        />
       </SidebarBlock>
 
       <SidebarBlock label="Author">
