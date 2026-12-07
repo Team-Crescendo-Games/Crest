@@ -1,14 +1,17 @@
 "use client";
 
 import { DragDropContext, Droppable, Draggable, type DropResult } from "@hello-pangea/dnd";
-import { useState, useTransition, useMemo } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition, useMemo } from "react";
 import { updateTaskStatus } from "@/lib/actions/task";
 import { CreateTaskForm } from "@/components/tasks/create-task-form";
 import { TaskCard } from "@/components/tasks/task-card";
+import type { TaskActionBuilder } from "@/components/tasks/task-context-menu";
+import { TaskSelectionBar } from "@/components/tasks/task-selection-bar";
 import type { TaskCardData } from "@/lib/types/task";
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react";
 import type { SortOption } from "@/lib/task-enums";
 import { useColumnPagination } from "@/components/tasks/use-column-pagination";
+import { useTaskCardActions } from "@/components/tasks/use-task-card-actions";
 
 const DEFAULT_PAGE_SIZE = 5;
 
@@ -131,6 +134,88 @@ export function KanbanBoard({
     return new Set<string>();
   }, [hoveredTaskId, localColumns]);
 
+  const updateLocalTask = useCallback(
+    (taskId: string, patch: Partial<TaskCardData>) =>
+      setLocalColumns((prev) => {
+        const task = prev.flatMap((col) => col.tasks).find((t) => t.id === taskId);
+        if (!task) return prev;
+        const updated = { ...task, ...patch };
+        return prev.map((col) => {
+          const isHome = col.tasks.some((t) => t.id === taskId);
+          if (col.status !== updated.status) {
+            return isHome ? { ...col, tasks: col.tasks.filter((t) => t.id !== taskId) } : col;
+          }
+          return {
+            ...col,
+            tasks: isHome ? col.tasks.map((t) => (t.id === taskId ? updated : t)) : [updated, ...col.tasks],
+          };
+        });
+      }),
+    [setLocalColumns],
+  );
+
+  const boardRef = useRef<HTMLDivElement>(null);
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  const toggleSelected = useCallback(
+    (taskId: string) =>
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (!next.delete(taskId)) next.add(taskId);
+        return next;
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    if (selectedIds.size === 0) return;
+    const clearOnEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) clearSelection();
+    };
+    const clearOnOutsidePointer = (e: PointerEvent) => {
+      const target = e.target as Element;
+      const isOwnCard = boardRef.current?.contains(target) && target.closest("[data-task-card]");
+      if (!isOwnCard && !target.closest("[data-task-context-menu], [data-task-selection-bar]")) clearSelection();
+    };
+    document.addEventListener("keydown", clearOnEscape);
+    document.addEventListener("pointerdown", clearOnOutsidePointer);
+    return () => {
+      document.removeEventListener("keydown", clearOnEscape);
+      document.removeEventListener("pointerdown", clearOnOutsidePointer);
+    };
+  }, [selectedIds.size, clearSelection]);
+
+  const removeLocalTask = useCallback(
+    (taskId: string) => {
+      setLocalColumns((prev) => prev.map((col) => ({ ...col, tasks: col.tasks.filter((t) => t.id !== taskId) })));
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        return next.delete(taskId) ? next : prev;
+      });
+    },
+    [setLocalColumns],
+  );
+
+  const buildActionsForTasks = useTaskCardActions({
+    workspaceId,
+    members,
+    tags,
+    boards,
+    onTaskChange: updateLocalTask,
+    onTaskRemove: removeLocalTask,
+  });
+
+  const selectedTasks = useMemo(
+    () => localColumns.flatMap((col) => col.tasks).filter((t) => selectedIds.has(t.id)),
+    [localColumns, selectedIds],
+  );
+
+  const buildTaskActions: TaskActionBuilder = useCallback(
+    (task) => buildActionsForTasks(selectedIds.has(task.id) ? selectedTasks : [task]),
+    [buildActionsForTasks, selectedIds, selectedTasks],
+  );
+
   function onDragEnd(result: DropResult) {
     if (!result.destination) return;
     const newStatus = result.destination.droppableId;
@@ -183,7 +268,7 @@ export function KanbanBoard({
 
   return (
     <DragDropContext onDragEnd={onDragEnd}>
-      <div className={`grid gap-4 lg:grid-cols-4 ${isPending ? "opacity-70" : ""}`}>
+      <div ref={boardRef} className={`grid gap-4 lg:grid-cols-4 ${isPending ? "opacity-70" : ""}`}>
         {localColumns.map((column) => {
           const colState = paginationState[column.status];
           const isCollapsible = column.status === COLLAPSED_STATUS;
@@ -267,6 +352,9 @@ export function KanbanBoard({
                               workspaceId={workspaceId}
                               highlighted={highlightedIds.has(task.id)}
                               onHoverChange={setHoveredTaskId}
+                              buildActions={buildTaskActions}
+                              isSelected={selectedIds.has(task.id)}
+                              onSelectToggle={toggleSelected}
                               className={snapshot.isDragging ? "border-accent/40 shadow-lg shadow-accent/10" : ""}
                             />
                           </div>
@@ -348,6 +436,9 @@ export function KanbanBoard({
           );
         })}
       </div>
+      {selectedTasks.length > 0 && (
+        <TaskSelectionBar tasks={selectedTasks} buildActions={buildActionsForTasks} onClear={clearSelection} />
+      )}
     </DragDropContext>
   );
 }

@@ -49,7 +49,7 @@ export const updateTaskStatusSchema = z.object({
 
 export const updateTaskPrioritySchema = z.object({
   taskId: z.string().min(1),
-  workspaceId: z.string().min(1),
+  workspaceId: z.string().optional().default(""),
   priority: z.nativeEnum(TaskPriority),
 });
 

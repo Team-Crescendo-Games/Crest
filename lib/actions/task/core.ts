@@ -565,8 +565,9 @@ export async function updateTaskPriority(_prev: unknown, formData: FormData) {
     });
   }
 
-  revalidatePath(`/w/${workspaceId}/b/${info.task.boardId}`);
-  revalidatePath(`/w/${workspaceId}/b`);
+  const wsId = workspaceId || info.workspaceId;
+  revalidatePath(`/w/${wsId}/b/${info.task.boardId}`);
+  revalidatePath(`/w/${wsId}/b`);
   revalidateTask(info.workspaceId, info.task.boardId, taskId);
   return { success: true };
 }
