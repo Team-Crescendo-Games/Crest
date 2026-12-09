@@ -48,6 +48,7 @@ interface Props {
   workspaceId: string;
   canCreate: boolean;
   canEdit?: boolean;
+  boards?: { id: string; name: string }[];
   sprints?: { id: string; title: string }[];
   members?: {
     id: string;
@@ -74,6 +75,7 @@ export function BoardViews({
   workspaceId,
   canCreate,
   canEdit = false,
+  boards,
   sprints,
   members,
   tags,
@@ -145,6 +147,7 @@ export function BoardViews({
             variant="detailed"
             workspaceId={workspaceId}
             canCreate={canCreate}
+            boards={boards}
             sprints={sprints}
             members={members}
             tags={tags}

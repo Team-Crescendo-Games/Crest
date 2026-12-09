@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useRef, useCallback, useEffect } from "react";
-import { LayoutGrid, Users, ListChecks } from "lucide-react";
+import { Inbox, LayoutGrid, Users, ListChecks } from "lucide-react";
 import { ThemeToggle } from "@/components/common/theme-toggle";
 import { Logo } from "@/components/common/logo";
 import { SidebarLink } from "./sidebar-link";
@@ -38,15 +38,19 @@ interface SidebarProps {
     image?: string | null;
   };
   workspaces: Workspace[];
+  unreadNotificationCount: number;
 }
 
-const userNavigation = [{ name: "My Dashboard", href: "/", icon: LayoutGrid }];
+const userNavigation = [
+  { name: "My Dashboard", href: "/", icon: LayoutGrid },
+  { name: "Inbox", href: "/inbox", icon: Inbox },
+];
 
 const MIN_WIDTH = 180;
 const MAX_WIDTH = 400;
 const DEFAULT_WIDTH = 224; // w-56 = 14rem = 224px
 
-export function Sidebar({ user, workspaces }: SidebarProps) {
+export function Sidebar({ user, workspaces, unreadNotificationCount }: SidebarProps) {
   const pathname = usePathname();
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const isResizing = useRef(false);
@@ -126,6 +130,11 @@ export function Sidebar({ user, workspaces }: SidebarProps) {
             >
               <item.icon size={14} />
               {item.name}
+              {item.href === "/inbox" && unreadNotificationCount > 0 && (
+                <span className="ml-auto rounded bg-accent/15 px-1.5 font-mono text-[10px] text-accent">
+                  {unreadNotificationCount}
+                </span>
+              )}
             </Link>
           );
         })}

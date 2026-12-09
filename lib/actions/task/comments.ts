@@ -24,8 +24,9 @@ export async function addComment(_prev: unknown, formData: FormData) {
     return { error: "Not authorized" };
   }
 
+  let comment;
   try {
-    await prisma.comment.create({
+    comment = await prisma.comment.create({
       data: {
         text: text.trim(),
         taskId,
@@ -37,7 +38,7 @@ export async function addComment(_prev: unknown, formData: FormData) {
     return { error: "An unexpected error occurred" };
   }
 
-  await logActivity(taskId, session.user.id, "COMMENTED");
+  await logActivity(taskId, session.user.id, "COMMENTED", { newValue: comment.id });
 
   revalidateTask(info.workspaceId, info.task.boardId, taskId);
   return { success: true };

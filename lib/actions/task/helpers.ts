@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { TaskStatus, TaskPriority, ActivityType } from "@/prisma/generated/prisma/enums";
-import type { SortOption } from "@/lib/task-enums";
+import { TaskStatus, TaskPriority, ActivityType, NotificationType } from "@/prisma/generated/prisma/enums";
+import { PRIORITY_LABELS, STATUS_LABELS, type SortOption } from "@/lib/task-enums";
 
 export const VALID_STATUSES: TaskStatus[] = ["NOT_STARTED", "IN_PROGRESS", "IN_REVIEW", "COMPLETED"];
 
@@ -132,6 +132,127 @@ export async function logActivity(
       });
     }
   }
+
+  try {
+    await notifyTaskParticipants(created.id, taskId, userId, type, field, oldValue, newValue);
+  } catch (err) {
+    console.error("Failed to create notifications", err);
+  }
+}
+
+/**
+ * Everyone involved in a task (author, assignees, commenters) hears about changes to it,
+ * except the person who made the change. A user who was just unassigned hears about that too.
+ */
+async function notifyTaskParticipants(
+  activityId: string,
+  taskId: string,
+  actorId: string,
+  type: ActivityType,
+  field: string | null,
+  oldValue: string | null,
+  newValue: string | null,
+) {
+  const task = await prisma.task.findUnique({
+    where: { id: taskId },
+    select: {
+      authorId: true,
+      board: { select: { workspaceId: true } },
+      assignees: { select: { id: true } },
+      comments: { select: { userId: true }, distinct: ["userId"] },
+    },
+  });
+  if (!task) return;
+
+  const participantIds = new Set([task.authorId, ...task.assignees.map((a) => a.id), ...task.comments.map((c) => c.userId)]);
+  if (type === "UNASSIGNED" && oldValue) participantIds.add(oldValue);
+  participantIds.delete(actorId);
+  if (participantIds.size === 0) return;
+
+  const referenceId = type === "UNASSIGNED" || field === "tag_removed" || type === "REMOVED_FROM_SPRINT" ? oldValue : newValue;
+  const [actor, recipients, referenceName] = await Promise.all([
+    prisma.user.findUnique({ where: { id: actorId }, select: { name: true, email: true } }),
+    prisma.workspaceMember.findMany({
+      where: { workspaceId: task.board.workspaceId, userId: { in: [...participantIds] } },
+      select: { userId: true },
+    }),
+    (async () => {
+      if (!referenceId) return null;
+      if (type === "ASSIGNED" || type === "UNASSIGNED") {
+        const user = await prisma.user.findUnique({ where: { id: referenceId }, select: { name: true, email: true } });
+        return user?.name ?? user?.email ?? null;
+      }
+      if (type === "MOVED_TO_SPRINT" || type === "REMOVED_FROM_SPRINT") {
+        return (await prisma.sprint.findUnique({ where: { id: referenceId }, select: { title: true } }))?.title ?? null;
+      }
+      if (type === "COMMENTED") {
+        return (await prisma.comment.findUnique({ where: { id: referenceId }, select: { text: true } }))?.text ?? null;
+      }
+      if (field === "tag_added" || field === "tag_removed") {
+        return (await prisma.tag.findUnique({ where: { id: referenceId }, select: { name: true } }))?.name ?? null;
+      }
+      if (field === "board") {
+        return (await prisma.board.findUnique({ where: { id: referenceId }, select: { name: true } }))?.name ?? null;
+      }
+      return null;
+    })(),
+  ]);
+
+  const actorName = actor?.name ?? actor?.email ?? "Someone";
+  const assigneeIds = new Set(task.assignees.map((a) => a.id));
+
+  const describeFor = (recipientId: string) => {
+    switch (type) {
+      case "CREATED":
+        return assigneeIds.has(recipientId) ? "created a task and assigned you" : "created a task";
+      case "STATUS_CHANGED":
+        return `changed status to ${STATUS_LABELS[newValue as TaskStatus] ?? newValue}`;
+      case "PRIORITY_CHANGED":
+        return `set priority to ${PRIORITY_LABELS[newValue as TaskPriority] ?? newValue}`;
+      case "ASSIGNED":
+        return recipientId === newValue ? "assigned you" : `assigned ${referenceName ?? "someone"}`;
+      case "UNASSIGNED":
+        return recipientId === oldValue ? "unassigned you" : `unassigned ${referenceName ?? "someone"}`;
+      case "MOVED_TO_SPRINT":
+        return `added it to sprint ${referenceName ?? ""}`.trim();
+      case "REMOVED_FROM_SPRINT":
+        return `removed it from sprint ${referenceName ?? ""}`.trim();
+      case "COMMENTED":
+        return referenceName ? `commented: ${referenceName.replace(/\s+/g, " ").slice(0, 200)}` : "commented";
+      case "ATTACHMENT_ADDED":
+        return `attached ${newValue ?? "a file"}`;
+      default:
+        if (field === "title") return "renamed the task";
+        if (field === "description") return "edited the description";
+        if (field === "points") return newValue ? `set the estimate to ${newValue} pts` : "removed the estimate";
+        if (field === "dueDate") return newValue ? `set the due date to ${new Date(newValue).toLocaleDateString()}` : "removed the due date";
+        if (field === "startDate") return "changed the start date";
+        if (field === "tag_added") return `added tag ${referenceName ?? ""}`.trim();
+        if (field === "tag_removed") return `removed tag ${referenceName ?? ""}`.trim();
+        if (field === "board") return `moved it to ${referenceName ?? "another board"}`;
+        return "updated the task";
+    }
+  };
+
+  const notificationType: NotificationType =
+    type === "ASSIGNED" || type === "CREATED"
+      ? "TASK_ASSIGNED"
+      : type === "STATUS_CHANGED"
+        ? "TASK_STATUS_CHANGED"
+        : type === "COMMENTED"
+          ? "TASK_COMMENTED"
+          : "TASK_UPDATED";
+
+  await prisma.notification.createMany({
+    data: recipients.map(({ userId }) => ({
+      type: type === "CREATED" && !assigneeIds.has(userId) ? "TASK_UPDATED" : notificationType,
+      message: `${actorName} ${describeFor(userId)}`,
+      userId,
+      taskId,
+      actorId,
+      activityId,
+    })),
+  });
 }
 
 export function buildOrderBy(sorts?: SortOption[]): Record<string, string>[] {

@@ -247,7 +247,7 @@ export async function handleApplication(_prev: unknown, formData: FormData) {
     return { error: "An unexpected error occurred" };
   }
 
-  revalidatePath(`/w/${application.workspaceId}/settings`);
+  revalidatePath(`/w/${application.workspaceId}`);
   return { success: true };
 }
 
@@ -286,7 +286,7 @@ export async function createInvitation(_prev: unknown, formData: FormData) {
     return { error: "An unexpected error occurred" };
   }
 
-  revalidatePath(`/w/${workspaceId}/settings`);
+  revalidatePath(`/w/${workspaceId}`);
   return { success: true, inviteId: invitation.id };
 }
 

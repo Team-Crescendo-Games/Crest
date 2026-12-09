@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Bell, Check } from "lucide-react";
 
 interface NotificationItem {
@@ -27,6 +28,7 @@ export function NotificationFeed({ initial, totalCount }: NotificationFeedProps)
   const [skip, setSkip] = useState(initial.length);
   const [hasMore, setHasMore] = useState(initial.length < totalCount);
   const [isPending, startTransition] = useTransition();
+  const router = useRouter();
 
   function loadMore() {
     startTransition(async () => {
@@ -42,11 +44,13 @@ export function NotificationFeed({ initial, totalCount }: NotificationFeedProps)
   async function markRead(id: string) {
     await fetch(`/api/notifications/${id}/read`, { method: "PATCH" });
     setItems((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+    router.refresh();
   }
 
   async function markAllRead() {
     await fetch("/api/notifications/read-all", { method: "PATCH" });
     setItems((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    router.refresh();
   }
 
   const hasUnread = items.some((n) => !n.isRead);

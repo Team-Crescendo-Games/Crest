@@ -142,6 +142,27 @@ export async function searchWorkspaceTasks(workspaceId: string, query: string) {
   return tasks;
 }
 
+export async function searchMyTasks(query: string) {
+  const session = await auth();
+  if (!session?.user?.id) throw new Error("Unauthorized");
+
+  const needle = query.trim();
+  return prisma.task.findMany({
+    where: {
+      board: { workspace: { members: { some: { userId: session.user.id } } } },
+      ...(needle && { title: { contains: needle, mode: "insensitive" } }),
+    },
+    select: {
+      id: true,
+      title: true,
+      boardId: true,
+      board: { select: { name: true, workspaceId: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+    take: 20,
+  });
+}
+
 // ─── Workspace tasks: paginated list with filters/sorts ────────────────────
 
 export interface WorkspaceTaskFilters {

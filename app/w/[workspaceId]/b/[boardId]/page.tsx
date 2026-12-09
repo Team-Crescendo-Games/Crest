@@ -101,7 +101,7 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
       ? [...sorts.map((s) => ({ [s.field]: s.direction })), { createdAt: "desc" as const }]
       : [{ createdAt: "desc" as const }];
 
-  const [allTasks, countsByStatus, board, totalTaskCount, tags, members, sprints] = await Promise.all([
+  const [allTasks, countsByStatus, board, totalTaskCount, tags, members, sprints, boards] = await Promise.all([
     prisma.task.findMany({
       where: { boardId, ...taskWhere },
       orderBy,
@@ -130,6 +130,11 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
       where: { workspaceId, isActive: true },
       select: { id: true, title: true },
       orderBy: { createdAt: "desc" },
+    }),
+    prisma.board.findMany({
+      where: { workspaceId, isActive: true },
+      select: { id: true, name: true },
+      orderBy: { displayOrder: "asc" },
     }),
   ]);
 
@@ -289,6 +294,7 @@ export default async function BoardDetailPage({ params, searchParams }: Props) {
           workspaceId={workspaceId}
           canCreate={canCreate}
           canEdit={canEdit}
+          boards={boards}
           sprints={sprints}
           members={members.map((m) => m.user)}
           tags={tags}

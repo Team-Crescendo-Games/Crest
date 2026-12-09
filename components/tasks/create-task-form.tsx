@@ -1,12 +1,43 @@
 "use client";
 
-import { useActionState, useState, useRef, useEffect } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
-import { Plus, X, Search, ChevronDown, Check } from "lucide-react";
-import { createTask } from "@/lib/actions/task";
+import {
+  Calendar,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownRight,
+  CornerLeftUp,
+  LayoutList,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Paperclip,
+  Plus,
+  Search,
+  SignalHigh,
+  Tag,
+  Timer,
+  Triangle,
+  UserRound,
+  X,
+} from "lucide-react";
+import { createTask, searchWorkspaceTasks } from "@/lib/actions/task";
+import { uploadTaskAttachment } from "@/lib/upload-task-attachment";
 import { UserAvatar } from "@/components/common/user-avatar";
-import { TASK_STATUSES, STATUS_LABELS, STATUS_COLORS, TASK_PRIORITIES, PRIORITY_LABELS, PRIORITY_COLORS } from "@/lib/task-enums";
+import {
+  TASK_STATUSES,
+  STATUS_LABELS,
+  STATUS_COLORS,
+  TASK_PRIORITIES,
+  PRIORITY_LABELS,
+  PRIORITY_COLORS,
+} from "@/lib/task-enums";
 import type { TaskStatus, TaskPriority } from "@/prisma/generated/prisma/enums";
+
+const ESTIMATE_OPTIONS = [1, 2, 3, 5, 8, 13];
 
 interface BoardOption {
   id: string;
@@ -31,6 +62,13 @@ interface TagOption {
   color: string | null;
 }
 
+interface RelatedTask {
+  id: string;
+  title: string;
+}
+
+type TaskSearchResult = Awaited<ReturnType<typeof searchWorkspaceTasks>>[number];
+
 export interface TaskDefaults {
   title?: string;
   description?: string;
@@ -41,12 +79,9 @@ export interface TaskDefaults {
   assigneeIds?: string[];
   tagIds?: string[];
   sprintId?: string;
+  boardId?: string;
 }
 
-/**
- * Unified task creation form used across board, sprint, and member views.
- * Also supports "duplicate" mode when given defaults and mode="duplicate".
- */
 export function CreateTaskForm({
   workspaceId,
   boardId,
@@ -70,26 +105,16 @@ export function CreateTaskForm({
   tags?: TagOption[];
   compact?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [isOpen, setIsOpen] = useState(false);
   const router = useRouter();
 
-  const [state, action, pending] = useActionState(async (prev: unknown, formData: FormData) => {
-    const result = await createTask(prev, formData);
-    if (result?.success) {
-      setOpen(false);
-      router.refresh();
-    }
-    return result;
-  }, null);
+  if (!boardId && !boards?.length) return null;
 
-  const hasBoards = boardId || (boards && boards.length > 0);
-  if (!hasBoards) return null;
-
-  if (!open) {
-    return (
+  return (
+    <>
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => setIsOpen(true)}
         className={`flex items-center gap-1 rounded-md border border-border bg-bg-secondary text-fg-secondary transition-colors hover:border-accent/40 hover:text-accent cursor-pointer ${
           compact ? "px-2 py-1 text-[11px]" : "px-3 py-2 text-xs"
         }`}
@@ -97,39 +122,27 @@ export function CreateTaskForm({
         <Plus size={compact ? 10 : 12} />
         {compact ? "Add" : "Add Task"}
       </button>
-    );
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      onClick={() => setOpen(false)}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setOpen(false);
-      }}
-    >
-      <TaskFormModal
-        workspaceId={workspaceId}
-        boardId={boardId}
-        boards={boards}
-        defaults={{ status: defaultStatus, assigneeIds: assigneeId ? [assigneeId] : [], sprintId: sprintId }}
-        sprints={sprints}
-        members={members}
-        tags={tags}
-        state={state}
-        action={action}
-        pending={pending}
-        onClose={() => setOpen(false)}
-        mode="create"
-      />
-    </div>
+      {isOpen && (
+        <TaskFormModal
+          workspaceId={workspaceId}
+          boardId={boardId}
+          boards={boards}
+          defaults={{ status: defaultStatus, assigneeIds: assigneeId ? [assigneeId] : [], sprintId }}
+          sprints={sprints}
+          members={members}
+          tags={tags}
+          mode="create"
+          onClose={() => setIsOpen(false)}
+          onCreated={() => {
+            setIsOpen(false);
+            router.refresh();
+          }}
+        />
+      )}
+    </>
   );
 }
 
-/**
- * Standalone modal for creating a task. Like DuplicateTaskFormModal but starts blank
- * and supports an optional board picker. Used by flow view to create + link a new task.
- */
 export function CreateTaskFormModal({
   workspaceId,
   boardId,
@@ -153,41 +166,23 @@ export function CreateTaskFormModal({
   onClose: () => void;
   onCreated?: (newTaskId: string) => void;
 }) {
-  const [state, action, pending] = useActionState(async (prev: unknown, formData: FormData) => {
-    const result = await createTask(prev, formData);
-    if (result?.success && result.newTaskId) {
-      onCreated?.(result.newTaskId);
-    }
-    return result;
-  }, null);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <TaskFormModal
-        workspaceId={workspaceId}
-        boardId={boardId}
-        boards={boards}
-        defaults={defaults ?? {}}
-        sprints={sprints}
-        members={members}
-        tags={tags}
-        state={state}
-        action={action}
-        pending={pending}
-        onClose={onClose}
-        mode="create"
-        titleOverride={title}
-      />
-    </div>
+    <TaskFormModal
+      workspaceId={workspaceId}
+      boardId={boardId}
+      boards={boards}
+      defaults={defaults ?? {}}
+      sprints={sprints}
+      members={members}
+      tags={tags}
+      mode="create"
+      titleOverride={title}
+      onClose={onClose}
+      onCreated={(newTaskId) => onCreated?.(newTaskId)}
+    />
   );
 }
 
-/**
- * Standalone modal for duplicating a task, used by TaskActions.
- */
 export function DuplicateTaskFormModal({
   workspaceId,
   boardId,
@@ -209,43 +204,22 @@ export function DuplicateTaskFormModal({
 }) {
   const router = useRouter();
 
-  const [state, action, pending] = useActionState(async (prev: unknown, formData: FormData) => {
-    const result = await createTask(prev, formData);
-    if (result?.success && result.newTaskId) {
-      if (onCreated) {
-        onCreated(result.newTaskId);
-      } else {
-        router.push(`/w/${workspaceId}/b/${boardId}/t/${result.newTaskId}`);
-      }
-    }
-    return result;
-  }, null);
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      onClick={onClose}
-    >
-      <TaskFormModal
-        workspaceId={workspaceId}
-        boardId={boardId}
-        defaults={defaults}
-        sprints={sprints}
-        members={members}
-        tags={tags}
-        state={state}
-        action={action}
-        pending={pending}
-        onClose={onClose}
-        mode="duplicate"
-      />
-    </div>
+    <TaskFormModal
+      workspaceId={workspaceId}
+      boardId={boardId}
+      defaults={defaults}
+      sprints={sprints}
+      members={members}
+      tags={tags}
+      mode="duplicate"
+      onClose={onClose}
+      onCreated={(newTaskId) =>
+        onCreated ? onCreated(newTaskId) : router.push(`/w/${workspaceId}/b/${boardId}/t/${newTaskId}`)
+      }
+    />
   );
 }
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   Shared modal used by both Create and Duplicate flows
-   ═══════════════════════════════════════════════════════════════════════════ */
 
 export function TaskFormModal({
   workspaceId,
@@ -255,15 +229,13 @@ export function TaskFormModal({
   sprints,
   members,
   tags,
-  state,
-  action,
-  pending,
-  onClose,
   mode,
   titleOverride,
   headerSlot,
   loadingExtras = false,
   resetKey,
+  onClose,
+  onCreated,
 }: {
   workspaceId: string;
   boardId?: string;
@@ -272,593 +244,777 @@ export function TaskFormModal({
   sprints?: SprintOption[];
   members?: MemberOption[];
   tags?: TagOption[];
-  state: { error?: string; success?: boolean } | null;
-  action: (payload: FormData) => void;
-  pending: boolean;
-  onClose: () => void;
   mode: "create" | "duplicate";
   titleOverride?: string;
-  /** Optional content rendered above the board picker (e.g. a workspace selector). */
+  /** Rendered first in the header breadcrumb (e.g. the dashboard's workspace picker). */
   headerSlot?: React.ReactNode;
   /** When true, workspace-specific fields (sprint/assignees/tags) show a loading placeholder. */
   loadingExtras?: boolean;
   /**
-   * When this value changes, the assignee/tag/sprint selections re-sync to `defaults`.
-   * Used by the dashboard to apply newly-loaded workspace data (e.g. default assignee)
+   * When this value changes, the board/assignee/tag/sprint selections re-sync to the props
    * without remounting the form and discarding a half-typed title.
    */
   resetKey?: string;
+  onClose: () => void;
+  onCreated: (newTaskId: string) => void;
 }) {
+  const [title, setTitle] = useState(defaults.title ?? "");
+  const [description, setDescription] = useState(defaults.description ?? "");
+  const [status, setStatus] = useState<TaskStatus>((defaults.status as TaskStatus) ?? "NOT_STARTED");
+  const [priority, setPriority] = useState<TaskPriority>((defaults.priority as TaskPriority) ?? "NONE");
+  const [points, setPoints] = useState<number | null>(defaults.points ?? null);
+  const [dueDate, setDueDate] = useState(defaults.dueDate ?? "");
+  const [selectedBoardId, setSelectedBoardId] = useState(boardId ?? defaults.boardId ?? boards?.[0]?.id ?? "");
   const [selectedAssignees, setSelectedAssignees] = useState<string[]>(defaults.assigneeIds ?? []);
   const [selectedTags, setSelectedTags] = useState<string[]>(defaults.tagIds ?? []);
   const [selectedSprint, setSelectedSprint] = useState(defaults.sprintId ?? "");
-  const [priority, setPriority] = useState<TaskPriority>((defaults.priority as TaskPriority) ?? "NONE");
-  const [status, setStatus] = useState<TaskStatus>((defaults.status as TaskStatus) ?? "NOT_STARTED");
+  const [assigneeQuery, setAssigneeQuery] = useState("");
+  const [tagQuery, setTagQuery] = useState("");
+  const [parentTask, setParentTask] = useState<RelatedTask | null>(null);
+  const [childTasks, setChildTasks] = useState<RelatedTask[]>([]);
+  const [files, setFiles] = useState<File[]>([]);
+  const [moreView, setMoreView] = useState<"menu" | "dueDate" | "parent" | "children">("menu");
+  const [taskQuery, setTaskQuery] = useState("");
+  const [taskResults, setTaskResults] = useState<TaskSearchResult[]>([]);
+  const [createdTaskId, setCreatedTaskId] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Re-sync collection selections when the caller signals a reset (dashboard workspace
-  // switch / data load). This uses React's adjust-state-during-render pattern rather than
-  // an effect, so the new defaults apply without an extra render or remounting the form.
   const [prevResetKey, setPrevResetKey] = useState(resetKey);
   if (resetKey !== undefined && resetKey !== prevResetKey) {
     setPrevResetKey(resetKey);
+    setSelectedBoardId(boardId ?? defaults.boardId ?? boards?.[0]?.id ?? "");
     setSelectedAssignees(defaults.assigneeIds ?? []);
     setSelectedTags(defaults.tagIds ?? []);
     setSelectedSprint(defaults.sprintId ?? "");
+    setParentTask(null);
+    setChildTasks([]);
   }
 
-  // "Board selection mode" = caller passes a boards list instead of a fixed boardId.
-  const boardSelectionMode = !boardId && boards !== undefined;
-  const showBoardPicker = boardSelectionMode && boards.length > 0;
-  // Only treat an empty board list as "no boards" once loading has settled.
-  const noBoards = boardSelectionMode && boards.length === 0 && !loadingExtras;
-  const isDuplicate = mode === "duplicate";
+  const [state, action, isPending] = useActionState(async (prev: unknown, formData: FormData) => {
+    const result = await createTask(prev, formData);
+    if (!result?.success || !result.newTaskId) return result;
 
-  return (
-    <form
-      action={action}
-      onClick={(e) => e.stopPropagation()}
-      className="w-full max-w-md max-h-[90vh] overflow-y-auto space-y-3 rounded-md border border-border bg-bg-elevated p-4 shadow-lg"
+    const failedFiles: File[] = [];
+    for (const file of files) {
+      await uploadTaskAttachment(result.newTaskId, file).catch(() => failedFiles.push(file));
+    }
+    if (failedFiles.length === 0) {
+      onCreated(result.newTaskId);
+      return result;
+    }
+    setCreatedTaskId(result.newTaskId);
+    setFiles(failedFiles);
+    return { error: `Task created, but ${failedFiles.map((f) => f.name).join(", ")} failed to upload.` };
+  }, null);
+
+  useEffect(() => {
+    const closeOnEscape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    return () => document.removeEventListener("keydown", closeOnEscape);
+  }, [onClose]);
+
+  const hasNoBoards = !boardId && boards?.length === 0 && !loadingExtras;
+  const canSubmit = !isPending && !createdTaskId && !loadingExtras && !!selectedBoardId && title.trim().length > 0;
+  const assignees = (members ?? []).filter((m) => selectedAssignees.includes(m.id));
+  const chosenTags = (tags ?? []).filter((t) => selectedTags.includes(t.id));
+  const sprint = sprints?.find((s) => s.id === selectedSprint);
+  const matchingMembers = (members ?? []).filter((m) =>
+    `${m.name ?? ""} ${m.email ?? ""}`.toLowerCase().includes(assigneeQuery.toLowerCase()),
+  );
+  const matchingTags = (tags ?? []).filter((t) => t.name.toLowerCase().includes(tagQuery.toLowerCase()));
+
+  function toggleId(ids: string[], id: string) {
+    return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+  }
+
+  function searchTasks(query: string) {
+    setTaskQuery(query);
+    clearTimeout(searchTimerRef.current);
+    if (!query.trim()) return setTaskResults([]);
+    searchTimerRef.current = setTimeout(async () => {
+      setTaskResults(await searchWorkspaceTasks(workspaceId, query));
+    }, 200);
+  }
+
+  function openMoreView(view: typeof moreView) {
+    setMoreView(view);
+    setTaskQuery("");
+    setTaskResults([]);
+  }
+
+  const linkableTasks = taskResults.filter(
+    (t) =>
+      t.id !== parentTask?.id &&
+      !childTasks.some((c) => c.id === t.id) &&
+      (moreView !== "children" || !t.parentTaskId),
+  );
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-[12vh] backdrop-blur-sm"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <input type="hidden" name="workspaceId" value={workspaceId} />
-      <input type="hidden" name="status" value={status} />
-      <input type="hidden" name="priority" value={priority} />
-      {boardId && <input type="hidden" name="boardId" value={boardId} />}
-      {selectedAssignees.map((id) => (
-        <input key={id} type="hidden" name="assigneeIds" value={id} />
-      ))}
-      {selectedTags.map((id) => (
-        <input key={id} type="hidden" name="tagIds" value={id} />
-      ))}
-      {selectedSprint && <input type="hidden" name="sprintId" value={selectedSprint} />}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!canSubmit) return;
+          const formData = new FormData(e.currentTarget);
+          startTransition(() => action(formData));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            e.currentTarget.requestSubmit();
+          }
+        }}
+        className={`w-full rounded-md border border-border bg-bg-elevated shadow-2xl shadow-black/30 transition-[max-width] duration-200 ${
+          isExpanded ? "max-w-4xl" : "max-w-2xl"
+        }`}
+      >
+        <input type="hidden" name="workspaceId" value={workspaceId} />
+        <input type="hidden" name="boardId" value={selectedBoardId} />
+        <input type="hidden" name="status" value={status} />
+        <input type="hidden" name="priority" value={priority} />
+        <input type="hidden" name="dueDate" value={dueDate} />
+        {points != null && <input type="hidden" name="points" value={points} />}
+        {selectedSprint && <input type="hidden" name="sprintId" value={selectedSprint} />}
+        {selectedAssignees.map((id) => (
+          <input key={id} type="hidden" name="assigneeIds" value={id} />
+        ))}
+        {selectedTags.map((id) => (
+          <input key={id} type="hidden" name="tagIds" value={id} />
+        ))}
+        {parentTask && <input type="hidden" name="parentTaskId" value={parentTask.id} />}
+        {childTasks.map((c) => (
+          <input key={c.id} type="hidden" name="subtaskIds" value={c.id} />
+        ))}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? []);
+            setFiles((prev) => [...prev, ...picked]);
+            e.target.value = "";
+          }}
+        />
 
-      <div className="flex items-center justify-between">
-        <h3 className="font-mono text-xs font-medium text-fg-primary">
-          {titleOverride ?? (isDuplicate ? "Duplicate Task" : "New Task")}
-        </h3>
-        <button type="button" onClick={onClose} className="cursor-pointer text-fg-muted hover:text-fg-secondary" aria-label="Close">
-          <X size={14} />
-        </button>
-      </div>
-
-      {state?.error && (
-        <div className="rounded border border-accent-emphasis/30 bg-accent-emphasis/10 px-2 py-1 text-[11px] text-accent-emphasis">
-          {state.error}
+        <div className="flex items-center gap-1.5 px-4 pt-4">
+          {headerSlot}
+          {headerSlot && <ChevronRight size={12} className="text-fg-muted" />}
+          {boards && boards.length > 0 && (
+            <>
+              <PropertyPill
+                icon={<LayoutList size={12} className="text-accent" />}
+                label={boards.find((b) => b.id === selectedBoardId)?.name ?? "Board"}
+                isSet
+              >
+                {(close) =>
+                  boards.map((b) => (
+                    <MenuOption
+                      key={b.id}
+                      isSelected={b.id === selectedBoardId}
+                      onSelect={() => {
+                        setSelectedBoardId(b.id);
+                        close();
+                      }}
+                    >
+                      {b.name}
+                    </MenuOption>
+                  ))
+                }
+              </PropertyPill>
+              <ChevronRight size={12} className="text-fg-muted" />
+            </>
+          )}
+          <span className="text-[11px] text-fg-secondary">
+            {titleOverride ?? (mode === "duplicate" ? "Duplicate task" : "New task")}
+          </span>
+          <div className="ml-auto flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setIsExpanded((prev) => !prev)}
+              aria-label={isExpanded ? "Collapse" : "Expand"}
+              className="cursor-pointer rounded-md p-1.5 text-fg-muted transition-colors hover:bg-bg-secondary hover:text-fg-primary"
+            >
+              {isExpanded ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="cursor-pointer rounded-md p-1.5 text-fg-muted transition-colors hover:bg-bg-secondary hover:text-fg-primary"
+            >
+              <X size={14} />
+            </button>
+          </div>
         </div>
-      )}
 
-      {/* Optional header content (e.g. workspace selector on the dashboard) */}
-      {headerSlot}
-
-      {/* Board picker */}
-      {showBoardPicker && (
-        <div>
-          <label className="block text-[11px] font-medium text-fg-muted">Board</label>
-          <select
-            // Re-key on resetKey so the default board re-applies when the workspace changes.
-            key={resetKey ?? "board"}
-            name="boardId"
-            required
-            defaultValue={boards[0]?.id}
-            className="mt-1 block w-full rounded border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary focus:border-accent focus:outline-none"
-          >
-            {boards.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {noBoards && (
-        <p className="text-[11px] text-fg-muted">No boards in this workspace. Create a board first.</p>
-      )}
-
-      {/* Title */}
-      <div>
-        <label className="block text-[11px] font-medium text-fg-muted">Title</label>
         <input
           name="title"
           type="text"
-          required
           autoFocus
-          defaultValue={defaults.title ?? ""}
+          autoComplete="off"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
           placeholder="Task title"
-          className="mt-1 block w-full rounded border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary placeholder-fg-muted focus:border-accent focus:outline-none"
+          className="mt-3 block w-full bg-transparent px-5 text-lg font-medium text-fg-primary placeholder-fg-muted/60 outline-none"
         />
-      </div>
-
-      {/* Description */}
-      <div>
-        <label className="block text-[11px] font-medium text-fg-muted">Description</label>
-        <ResizableTextarea
+        <textarea
           name="description"
-          defaultValue={defaults.description ?? ""}
-          placeholder="Add a description..."
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Add description…"
+          rows={isExpanded ? 14 : 4}
+          className="mt-2 block w-full resize-none bg-transparent px-5 text-sm text-fg-secondary placeholder-fg-muted/60 outline-none"
         />
-      </div>
 
-      {/* Status + Priority + Points */}
-      <div className="grid grid-cols-3 gap-2">
-        <div>
-          <label className="block text-[11px] font-medium text-fg-muted">Status</label>
-          <StatusSelect value={status} onChange={setStatus} />
-        </div>
-        <div>
-          <label className="block text-[11px] font-medium text-fg-muted">Priority</label>
-          <PrioritySelect value={priority} onChange={setPriority} />
-        </div>
-        <div>
-          <label className="block text-[11px] font-medium text-fg-muted">Points</label>
-          <input
-            name="points"
-            type="number"
-            min="0"
-            defaultValue={defaults.points ?? ""}
-            placeholder="0"
-            className="mt-1 block w-full rounded border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary placeholder-fg-muted focus:border-accent focus:outline-none"
-          />
-        </div>
-      </div>
+        {(parentTask || childTasks.length > 0 || files.length > 0) && (
+          <div className="flex flex-wrap gap-1.5 px-5 pt-2">
+            {parentTask && (
+              <RemovableChip icon={<CornerLeftUp size={11} />} onRemove={() => setParentTask(null)}>
+                <span className="text-fg-muted">Parent:</span> {parentTask.title}
+              </RemovableChip>
+            )}
+            {childTasks.map((c) => (
+              <RemovableChip
+                key={c.id}
+                icon={<CornerDownRight size={11} />}
+                onRemove={() => setChildTasks((prev) => prev.filter((x) => x.id !== c.id))}
+              >
+                <span className="text-fg-muted">Child:</span> {c.title}
+              </RemovableChip>
+            ))}
+            {files.map((file, index) => (
+              <RemovableChip
+                key={`${file.name}-${index}`}
+                icon={<Paperclip size={11} />}
+                onRemove={() => setFiles((prev) => prev.filter((_, i) => i !== index))}
+              >
+                {file.name}
+              </RemovableChip>
+            ))}
+          </div>
+        )}
 
-      {/* Due Date */}
-      <div>
-        <label className="block text-[11px] font-medium text-fg-muted">Due Date</label>
-        <input
-          name="dueDate"
-          type="date"
-          defaultValue={defaults.dueDate ?? ""}
-          className="mt-1 block w-full rounded border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary focus:border-accent focus:outline-none"
-        />
-      </div>
+        {state?.error && <p className="px-5 pt-2 text-[11px] text-accent-emphasis">{state.error}</p>}
+        {hasNoBoards && (
+          <p className="px-5 pt-1 text-[11px] text-fg-muted">No boards in this workspace. Create a board first.</p>
+        )}
 
-      {loadingExtras ? (
-        <p className="text-[11px] text-fg-muted animate-pulse">Loading workspace data…</p>
-      ) : (
-        <>
-          {/* Sprint picker */}
-          {sprints && sprints.length > 0 && (
-            <SprintDropdown sprints={sprints} value={selectedSprint} onChange={setSelectedSprint} />
+        <div className="flex flex-wrap items-center gap-1.5 px-4 pb-4 pt-3">
+          <PropertyPill
+            icon={<span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_COLORS[status] }} />}
+            label={STATUS_LABELS[status]}
+            isSet
+          >
+            {(close) =>
+              TASK_STATUSES.map((s) => (
+                <MenuOption
+                  key={s}
+                  isSelected={s === status}
+                  onSelect={() => {
+                    setStatus(s);
+                    close();
+                  }}
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_COLORS[s] }} />
+                  {STATUS_LABELS[s]}
+                </MenuOption>
+              ))
+            }
+          </PropertyPill>
+
+          <PropertyPill
+            icon={<SignalHigh size={12} style={{ color: priority === "NONE" ? undefined : PRIORITY_COLORS[priority] }} />}
+            label={priority === "NONE" ? "Priority" : PRIORITY_LABELS[priority]}
+            isSet={priority !== "NONE"}
+          >
+            {(close) =>
+              TASK_PRIORITIES.map((p) => (
+                <MenuOption
+                  key={p}
+                  isSelected={p === priority}
+                  onSelect={() => {
+                    setPriority(p);
+                    close();
+                  }}
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: PRIORITY_COLORS[p] }} />
+                  {p === "NONE" ? "No priority" : PRIORITY_LABELS[p]}
+                </MenuOption>
+              ))
+            }
+          </PropertyPill>
+
+          {loadingExtras ? (
+            <span className="animate-pulse px-2 text-[11px] text-fg-muted">Loading workspace…</span>
+          ) : (
+            <>
+              {members && members.length > 0 && (
+                <PropertyPill
+                  icon={
+                    assignees.length > 0 ? (
+                      <span className="flex -space-x-1">
+                        {assignees.slice(0, 3).map((m) => (
+                          <UserAvatar key={m.id} name={m.name} image={m.image} size={16} className="ring-1 ring-bg-elevated" />
+                        ))}
+                      </span>
+                    ) : (
+                      <UserRound size={12} />
+                    )
+                  }
+                  label={
+                    assignees.length === 0
+                      ? "Assignee"
+                      : assignees.length === 1
+                        ? (assignees[0].name ?? assignees[0].email ?? "Unknown")
+                        : `${assignees.length} assignees`
+                  }
+                  isSet={assignees.length > 0}
+                  menuClassName="w-60"
+                >
+                  {() => (
+                    <>
+                      <MenuSearch value={assigneeQuery} onChange={setAssigneeQuery} placeholder="Assign to…" />
+                      {matchingMembers.map((m) => (
+                        <MenuOption
+                          key={m.id}
+                          isSelected={selectedAssignees.includes(m.id)}
+                          onSelect={() => setSelectedAssignees((prev) => toggleId(prev, m.id))}
+                        >
+                          <UserAvatar name={m.name} image={m.image} size={16} />
+                          <span className="truncate">{m.name ?? m.email ?? "Unknown"}</span>
+                        </MenuOption>
+                      ))}
+                      {matchingMembers.length === 0 && <MenuEmpty>No matching members</MenuEmpty>}
+                    </>
+                  )}
+                </PropertyPill>
+              )}
+
+              {sprints && sprints.length > 0 && (
+                <PropertyPill icon={<Timer size={12} />} label={sprint?.title ?? "Sprint"} isSet={!!sprint}>
+                  {(close) => (
+                    <>
+                      <MenuOption
+                        isSelected={!selectedSprint}
+                        onSelect={() => {
+                          setSelectedSprint("");
+                          close();
+                        }}
+                      >
+                        No sprint
+                      </MenuOption>
+                      {sprints.map((s) => (
+                        <MenuOption
+                          key={s.id}
+                          isSelected={s.id === selectedSprint}
+                          onSelect={() => {
+                            setSelectedSprint(s.id);
+                            close();
+                          }}
+                        >
+                          {s.title}
+                        </MenuOption>
+                      ))}
+                    </>
+                  )}
+                </PropertyPill>
+              )}
+            </>
           )}
 
-          {/* Assignee picker */}
-          {members && members.length > 0 && (
-            <AssigneePicker members={members} selectedIds={selectedAssignees} onChange={setSelectedAssignees} />
+          <PropertyPill
+            icon={<Triangle size={11} />}
+            label={points == null ? "Estimate" : `${points} pt${points === 1 ? "" : "s"}`}
+            isSet={points != null}
+            menuClassName="w-40"
+          >
+            {(close) => (
+              <>
+                <MenuOption
+                  isSelected={points == null}
+                  onSelect={() => {
+                    setPoints(null);
+                    close();
+                  }}
+                >
+                  No estimate
+                </MenuOption>
+                {ESTIMATE_OPTIONS.map((n) => (
+                  <MenuOption
+                    key={n}
+                    isSelected={points === n}
+                    onSelect={() => {
+                      setPoints(n);
+                      close();
+                    }}
+                  >
+                    {n} pt{n === 1 ? "" : "s"}
+                  </MenuOption>
+                ))}
+                <input
+                  type="number"
+                  min={0}
+                  placeholder="Custom…"
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    const value = parseInt(e.currentTarget.value, 10);
+                    if (!Number.isNaN(value) && value >= 0) setPoints(value);
+                    close();
+                  }}
+                  className="mt-1 w-full rounded-md border border-border bg-bg-primary px-2 py-1 text-xs text-fg-primary placeholder-fg-muted outline-none focus:border-accent"
+                />
+              </>
+            )}
+          </PropertyPill>
+
+          {!loadingExtras && tags && tags.length > 0 && (
+            <PropertyPill
+              icon={
+                chosenTags.length > 0 ? (
+                  <span className="flex -space-x-0.5">
+                    {chosenTags.slice(0, 3).map((t) => (
+                      <span
+                        key={t.id}
+                        className="h-2 w-2 rounded-full ring-1 ring-bg-elevated"
+                        style={{ backgroundColor: t.color ?? "#6B7280" }}
+                      />
+                    ))}
+                  </span>
+                ) : (
+                  <Tag size={12} />
+                )
+              }
+              label={
+                chosenTags.length === 0
+                  ? "Tags"
+                  : chosenTags.length === 1
+                    ? chosenTags[0].name
+                    : `${chosenTags.length} tags`
+              }
+              isSet={chosenTags.length > 0}
+              menuClassName="w-56"
+            >
+              {() => (
+                <>
+                  <MenuSearch value={tagQuery} onChange={setTagQuery} placeholder="Add tags…" />
+                  {matchingTags.map((t) => (
+                    <MenuOption
+                      key={t.id}
+                      isSelected={selectedTags.includes(t.id)}
+                      onSelect={() => setSelectedTags((prev) => toggleId(prev, t.id))}
+                    >
+                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: t.color ?? "#6B7280" }} />
+                      <span className="truncate">{t.name}</span>
+                    </MenuOption>
+                  ))}
+                  {matchingTags.length === 0 && <MenuEmpty>No matching tags</MenuEmpty>}
+                </>
+              )}
+            </PropertyPill>
           )}
 
-          {/* Tag picker */}
-          {tags && tags.length > 0 && (
-            <div>
-              <label className="block text-[11px] font-medium text-fg-muted">Tags</label>
-              <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {tags.map((tag) => {
-                  const color = tag.color ?? "#6B7280";
-                  const isSelected = selectedTags.includes(tag.id);
-                  return (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      onClick={() =>
-                        setSelectedTags((prev) =>
-                          isSelected ? prev.filter((id) => id !== tag.id) : [...prev, tag.id],
-                        )
-                      }
-                      className="cursor-pointer rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all hover:scale-105"
-                      style={{
-                        borderColor: color + (isSelected ? "80" : "40"),
-                        color: isSelected ? "#fff" : color,
-                        backgroundColor: isSelected ? color : color + "15",
+          {dueDate && (
+            <PropertyPill
+              icon={<Calendar size={12} />}
+              label={new Date(`${dueDate}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+              isSet
+              menuClassName="w-52"
+            >
+              {(close) => (
+                <>
+                  <input
+                    type="date"
+                    value={dueDate}
+                    onChange={(e) => setDueDate(e.target.value)}
+                    className="w-full rounded border border-border bg-bg-primary px-2 py-1 text-xs text-fg-primary outline-none focus:border-accent"
+                  />
+                  <MenuOption
+                    isSelected={false}
+                    onSelect={() => {
+                      setDueDate("");
+                      close();
+                    }}
+                  >
+                    <X size={11} className="text-fg-muted" />
+                    Clear due date
+                  </MenuOption>
+                </>
+              )}
+            </PropertyPill>
+          )}
+
+          <PropertyPill
+            icon={<MoreHorizontal size={13} />}
+            isSet={false}
+            menuClassName={moreView === "menu" ? "w-52" : "w-72"}
+            onClose={() => openMoreView("menu")}
+          >
+            {(close) => {
+              if (moreView === "menu") {
+                return (
+                  <>
+                    {!dueDate && (
+                      <MenuOption isSelected={false} onSelect={() => openMoreView("dueDate")}>
+                        <Calendar size={12} className="text-fg-muted" />
+                        Set due date
+                      </MenuOption>
+                    )}
+                    <MenuOption
+                      isSelected={false}
+                      onSelect={() => {
+                        fileInputRef.current?.click();
+                        close();
                       }}
                     >
-                      {tag.name}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
-      )}
+                      <Paperclip size={12} className="text-fg-muted" />
+                      Attach files
+                    </MenuOption>
+                    <div className="my-1 border-t border-border" />
+                    <MenuOption isSelected={false} onSelect={() => openMoreView("parent")}>
+                      <CornerLeftUp size={12} className="text-fg-muted" />
+                      {parentTask ? "Change parent task" : "Set parent task"}
+                    </MenuOption>
+                    <MenuOption isSelected={false} onSelect={() => openMoreView("children")}>
+                      <CornerDownRight size={12} className="text-fg-muted" />
+                      Add child tasks
+                    </MenuOption>
+                  </>
+                );
+              }
 
-      <div className="flex justify-end gap-2 border-t border-border pt-3">
-        <button
-          type="button"
-          onClick={onClose}
-          className="cursor-pointer rounded px-3 py-1.5 text-xs text-fg-muted hover:text-fg-secondary"
-        >
-          Cancel
-        </button>
-        <button
-          type="submit"
-          disabled={pending || noBoards || (boardSelectionMode && loadingExtras)}
-          className="cursor-pointer rounded bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary hover:bg-accent-emphasis disabled:opacity-50"
-        >
-          {pending ? "Creating..." : isDuplicate ? "Create Duplicate" : "Create"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-/* ─── Resizable textarea with drag handle ─────────────────────────────── */
-
-function ResizableTextarea({
-  name,
-  defaultValue,
-  placeholder,
-}: {
-  name: string;
-  defaultValue: string;
-  placeholder: string;
-}) {
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [height, setHeight] = useState<number | null>(null);
-  const dragging = useRef(false);
-  const startY = useRef(0);
-  const startH = useRef(0);
-  const minHeight = 72;
-
-  function onPointerDown(e: React.PointerEvent) {
-    e.preventDefault();
-    dragging.current = true;
-    startY.current = e.clientY;
-    startH.current = textareaRef.current?.getBoundingClientRect().height ?? minHeight;
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-  }
-
-  function onPointerMove(e: React.PointerEvent) {
-    if (!dragging.current) return;
-    const delta = e.clientY - startY.current;
-    setHeight(Math.max(minHeight, startH.current + delta));
-  }
-
-  function onPointerUp() {
-    dragging.current = false;
-  }
-
-  return (
-    <div className="mt-1">
-      <textarea
-        ref={textareaRef}
-        name={name}
-        rows={3}
-        defaultValue={defaultValue}
-        placeholder={placeholder}
-        className="block w-full resize-none rounded-md border border-border bg-bg-primary px-3 py-2 font-mono text-sm text-fg-primary placeholder-fg-muted transition-colors outline-none focus:border-accent focus:ring-1 focus:ring-accent/50"
-        style={{ minHeight, height: height ?? undefined }}
-      />
-      <div
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        className="group flex cursor-row-resize items-center justify-center py-1"
-      >
-        <div className="h-0.5 w-8 rounded-full bg-transparent transition-colors group-hover:bg-border" />
-      </div>
-    </div>
-  );
-}
-
-/* ─── Status dropdown ─────────────────────────────────────────────────── */
-
-function StatusSelect({ value, onChange }: { value: TaskStatus; onChange: (v: TaskStatus) => void }) {
-  const [open, setOpen] = useState(false);
-  const color = STATUS_COLORS[value];
-
-  function handleSelect(s: TaskStatus) {
-    onChange(s);
-    setOpen(false);
-  }
-
-  return (
-    <div className="relative mt-1">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors"
-        style={{
-          backgroundColor: color + "20",
-          borderColor: color + "40",
-          color: color,
-        }}
-      >
-        <div className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
-        {STATUS_LABELS[value]}
-        <ChevronDown size={10} className={`ml-auto ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border border-border bg-bg-elevated shadow-lg">
-            {TASK_STATUSES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => handleSelect(s)}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-bg-secondary"
-              >
-                <div className="h-2 w-2 rounded-full" style={{ backgroundColor: STATUS_COLORS[s] }} />
-                <span className={s === value ? "font-medium" : ""} style={{ color: STATUS_COLORS[s] }}>
-                  {STATUS_LABELS[s]}
-                </span>
-                {s === value && <Check size={11} className="ml-auto text-accent" />}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/* ─── Priority dropdown ───────────────────────────────────────────────── */
-
-export function PrioritySelect({ value, onChange }: { value: TaskPriority; onChange: (v: TaskPriority) => void }) {
-  const [open, setOpen] = useState(false);
-  const color = PRIORITY_COLORS[value];
-
-  function handleSelect(p: TaskPriority) {
-    onChange(p);
-    setOpen(false);
-  }
-
-  return (
-    <div className="relative mt-1">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors"
-        style={{
-          backgroundColor: color + "20",
-          borderColor: color + "40",
-          color: color,
-        }}
-      >
-        <div className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
-        {PRIORITY_LABELS[value]}
-        <ChevronDown size={10} className={`ml-auto ${open ? "rotate-180" : ""}`} />
-      </button>
-
-      {open && (
-        <>
-          <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border border-border bg-bg-elevated shadow-lg">
-            {TASK_PRIORITIES.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => handleSelect(p)}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-bg-secondary"
-              >
-                <div className="h-2 w-2 rounded-full" style={{ backgroundColor: PRIORITY_COLORS[p] }} />
-                <span className={p === value ? "font-medium" : ""} style={{ color: PRIORITY_COLORS[p] }}>
-                  {PRIORITY_LABELS[p]}
-                </span>
-                {p === value && <Check size={11} className="ml-auto text-accent" />}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-/* ─── Sprint dropdown ─────────────────────────────────────────────────── */
-
-export function SprintDropdown({
-  sprints,
-  value,
-  onChange,
-}: {
-  sprints: SprintOption[];
-  value: string;
-  onChange: (v: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const selected = sprints.find((s) => s.id === value);
-
-  function handleSelect(id: string) {
-    onChange(id === value ? "" : id);
-    setOpen(false);
-  }
-
-  return (
-    <div>
-      <label className="block text-[11px] font-medium text-fg-muted">Sprint</label>
-      <div className="relative mt-1">
-        <button
-          type="button"
-          onClick={() => setOpen(!open)}
-          className="flex w-full cursor-pointer items-center gap-1.5 rounded-md border border-border bg-bg-primary px-2 py-1.5 text-xs transition-colors hover:border-accent/40"
-        >
-          <span className={selected ? "font-medium text-fg-primary" : "text-fg-muted"}>
-            {selected ? selected.title : "No sprint"}
-          </span>
-          <ChevronDown size={10} className={`ml-auto text-fg-muted ${open ? "rotate-180" : ""}`} />
-        </button>
-
-        {open && (
-          <>
-            <div className="fixed inset-0 z-10" onClick={() => setOpen(false)} />
-            <div className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border border-border bg-bg-elevated shadow-lg">
-              <button
-                type="button"
-                onClick={() => { onChange(""); setOpen(false); }}
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-fg-muted transition-colors hover:bg-bg-secondary"
-              >
-                No sprint
-                {!value && <Check size={11} className="ml-auto text-accent" />}
-              </button>
-              {sprints.map((s) => (
+              const backButton = (
                 <button
-                  key={s.id}
                   type="button"
-                  onClick={() => handleSelect(s.id)}
-                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-bg-secondary"
+                  onClick={() => openMoreView("menu")}
+                  className="mb-1 flex cursor-pointer items-center gap-1 px-2 py-1 text-[11px] text-fg-muted transition-colors hover:text-fg-primary"
                 >
-                  <span className={s.id === value ? "font-medium text-fg-primary" : "text-fg-secondary"}>
-                    {s.title}
-                  </span>
-                  {s.id === value && <Check size={11} className="ml-auto text-accent" />}
+                  <ChevronLeft size={11} />
+                  {moreView === "dueDate" ? "Due date" : moreView === "parent" ? "Parent task" : "Child tasks"}
                 </button>
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
+              );
 
-/* ─── Search-based assignee picker ─────────────────────────────────────── */
+              if (moreView === "dueDate") {
+                return (
+                  <>
+                    {backButton}
+                    <input
+                      type="date"
+                      autoFocus
+                      onChange={(e) => {
+                        setDueDate(e.target.value);
+                        close();
+                      }}
+                      className="w-full rounded border border-border bg-bg-primary px-2 py-1 text-xs text-fg-primary outline-none focus:border-accent"
+                    />
+                  </>
+                );
+              }
 
-function AssigneePicker({
-  members,
-  selectedIds,
-  onChange,
-}: {
-  members: MemberOption[];
-  selectedIds: string[];
-  onChange: (ids: string[]) => void;
-}) {
-  const [showSearch, setShowSearch] = useState(false);
-  const [search, setSearch] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+              return (
+                <>
+                  {backButton}
+                  <MenuSearch value={taskQuery} onChange={searchTasks} placeholder="Search tasks…" />
+                  {linkableTasks.map((t) => (
+                    <MenuOption
+                      key={t.id}
+                      isSelected={false}
+                      onSelect={() => {
+                        if (moreView === "parent") {
+                          setParentTask({ id: t.id, title: t.title });
+                          close();
+                        } else {
+                          setChildTasks((prev) => [...prev, { id: t.id, title: t.title }]);
+                        }
+                      }}
+                    >
+                      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: STATUS_COLORS[t.status] }} />
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <span className="shrink-0 text-[10px] text-fg-muted">{t.board.name}</span>
+                    </MenuOption>
+                  ))}
+                  {linkableTasks.length === 0 && (
+                    <MenuEmpty>{taskQuery.trim() ? "No matching tasks" : "Type to search tasks in this workspace"}</MenuEmpty>
+                  )}
+                </>
+              );
+            }}
+          </PropertyPill>
+        </div>
 
-  useEffect(() => {
-    if (showSearch) inputRef.current?.focus();
-  }, [showSearch]);
-
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setShowSearch(false);
-        setSearch("");
-      }
-    }
-    if (showSearch) document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, [showSearch]);
-
-  const assigned = members.filter((m) => selectedIds.includes(m.id));
-  const available = members.filter(
-    (m) =>
-      !selectedIds.includes(m.id) &&
-      (m.name?.toLowerCase().includes(search.toLowerCase()) || m.email?.toLowerCase().includes(search.toLowerCase())),
-  );
-
-  function add(id: string) {
-    onChange([...selectedIds, id]);
-    setSearch("");
-  }
-
-  function remove(id: string) {
-    onChange(selectedIds.filter((a) => a !== id));
-  }
-
-  return (
-    <div>
-      <label className="block text-[11px] font-medium text-fg-muted">Assignees</label>
-
-      {/* Selected chips */}
-      <div className="mt-1.5 flex flex-wrap gap-1.5">
-        {assigned.map((m) => (
-          <span
-            key={m.id}
-            className="flex items-center gap-1.5 rounded-full border border-border bg-bg-secondary px-2 py-0.5 text-xs text-fg-primary"
-          >
-            <UserAvatar name={m.name} image={m.image} size={16} />
-            {m.name ?? m.email ?? "Unknown"}
-            <button type="button" onClick={() => remove(m.id)} className="cursor-pointer text-fg-muted hover:text-accent-emphasis">
-              <X size={10} />
-            </button>
-          </span>
-        ))}
-
-        {/* Add button / search */}
-        {!showSearch ? (
+        <div className="flex items-center gap-3 border-t border-border/60 px-4 py-3">
           <button
             type="button"
-            onClick={() => setShowSearch(true)}
-            className="cursor-pointer flex items-center gap-1 rounded-full border border-dashed border-border px-2 py-0.5 text-xs text-fg-muted hover:border-accent/40 hover:text-accent"
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach files"
+            className="cursor-pointer rounded border border-border/70 p-1.5 text-fg-muted transition-colors hover:border-fg-muted/40 hover:text-fg-primary"
           >
-            <Plus size={10} />
-            Add
+            <Paperclip size={13} />
           </button>
-        ) : (
-          <div ref={dropdownRef} className="relative w-full mt-1">
-            <div className="flex items-center gap-1.5 rounded-md border border-border bg-bg-primary px-2 py-1">
-              <Search size={12} className="text-fg-muted" />
-              <input
-                ref={inputRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by name or email..."
-                className="flex-1 bg-transparent font-mono text-xs text-fg-primary placeholder-fg-muted outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setShowSearch(false);
-                  setSearch("");
-                }}
-                className="cursor-pointer text-fg-muted hover:text-fg-secondary"
-              >
-                <X size={12} />
-              </button>
-            </div>
+          <span className="mr-auto text-[10px] text-fg-muted">⌘↵ to create</span>
+          {createdTaskId ? (
+            <button
+              type="button"
+              onClick={() => onCreated(createdTaskId)}
+              className="cursor-pointer rounded bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary transition-colors hover:bg-accent-emphasis"
+            >
+              Done
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="cursor-pointer rounded bg-accent px-3 py-1.5 text-xs font-medium text-bg-primary transition-colors hover:bg-accent-emphasis disabled:cursor-default disabled:opacity-50"
+            >
+              {isPending ? "Creating…" : mode === "duplicate" ? "Create duplicate" : "Create task"}
+            </button>
+          )}
+        </div>
+      </form>
+    </div>,
+    document.body,
+  );
+}
 
-            {available.length > 0 && (
-              <div className="absolute left-0 top-full z-10 mt-1 max-h-40 w-full overflow-y-auto rounded-md border border-border bg-bg-elevated shadow-lg">
-                {available.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => add(m.id)}
-                    className="cursor-pointer flex w-full items-center gap-2 px-3 py-1.5 text-xs text-fg-primary hover:bg-bg-secondary"
-                  >
-                    <UserAvatar name={m.name} image={m.image} size={18} />
-                    <div className="min-w-0 text-left">
-                      <span className="block truncate">{m.name ?? "Unknown"}</span>
-                      {m.email && <span className="block truncate text-[10px] text-fg-muted">{m.email}</span>}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
+export function PropertyPill({
+  icon,
+  label,
+  isSet,
+  menuClassName = "w-48",
+  onClose,
+  children,
+}: {
+  icon: React.ReactNode;
+  label?: React.ReactNode;
+  isSet: boolean;
+  menuClassName?: string;
+  onClose?: () => void;
+  children: (close: () => void) => React.ReactNode;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const close = () => {
+    setIsOpen(false);
+    onClose?.();
+  };
 
-            {available.length === 0 && search && (
-              <div className="absolute left-0 top-full z-10 mt-1 w-full rounded-md border border-border bg-bg-elevated px-3 py-2 text-xs text-fg-muted shadow-lg">
-                No matching members
-              </div>
-            )}
+  return (
+    <div
+      className="relative"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && isOpen) {
+          e.stopPropagation();
+          close();
+        }
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => (isOpen ? close() : setIsOpen(true))}
+        className={`flex h-7 max-w-56 cursor-pointer items-center gap-1.5 rounded border px-2 text-[11px] transition-colors ${
+          isSet
+            ? "border-border bg-bg-secondary text-fg-primary hover:border-fg-muted/40"
+            : "border-border/70 text-fg-muted hover:border-fg-muted/40 hover:text-fg-secondary"
+        }`}
+      >
+        {icon}
+        {label && <span className="truncate">{label}</span>}
+      </button>
+      {isOpen && (
+        <>
+          <div className="fixed inset-0 z-10" onClick={close} />
+          <div
+            className={`absolute left-0 top-full z-20 mt-1 max-h-64 overflow-y-auto rounded-md border border-border bg-bg-elevated p-1 shadow-xl ${menuClassName}`}
+          >
+            {children(close)}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </div>
   );
+}
+
+export function MenuOption({
+  isSelected,
+  onSelect,
+  children,
+}: {
+  isSelected: boolean;
+  onSelect: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="flex w-full cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-fg-primary transition-colors hover:bg-bg-secondary"
+    >
+      {children}
+      {isSelected && <Check size={12} className="ml-auto shrink-0 text-accent" />}
+    </button>
+  );
+}
+
+function MenuSearch({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+}) {
+  return (
+    <div className="mb-1 flex items-center gap-1.5 border-b border-border px-2 pb-1.5 pt-1">
+      <Search size={11} className="shrink-0 text-fg-muted" />
+      <input
+        autoFocus
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.preventDefault();
+        }}
+        placeholder={placeholder}
+        className="min-w-0 flex-1 bg-transparent text-xs text-fg-primary placeholder-fg-muted outline-none"
+      />
+    </div>
+  );
+}
+
+function RemovableChip({
+  icon,
+  onRemove,
+  children,
+}: {
+  icon: React.ReactNode;
+  onRemove: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <span className="flex max-w-64 items-center gap-1.5 rounded border border-border bg-bg-secondary py-0.5 pl-2 pr-1 text-[11px] text-fg-primary">
+      <span className="shrink-0 text-fg-muted">{icon}</span>
+      <span className="truncate">{children}</span>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label="Remove"
+        className="shrink-0 cursor-pointer rounded p-0.5 text-fg-muted transition-colors hover:text-fg-primary"
+      >
+        <X size={10} />
+      </button>
+    </span>
+  );
+}
+
+function MenuEmpty({ children }: { children: React.ReactNode }) {
+  return <p className="px-2 py-1.5 text-[11px] text-fg-muted">{children}</p>;
 }

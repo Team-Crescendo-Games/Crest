@@ -138,6 +138,8 @@ interface NotificationFixture {
   type: "TASK_ASSIGNED" | "TASK_STATUS_CHANGED" | "TASK_COMMENTED" | "TASK_UPDATED" | "WORKSPACE_INVITATION";
   message: string;
   isRead: boolean;
+  actor?: string;
+  hoursAgo?: number;
 }
 
 interface ApplicationFixture {
@@ -429,6 +431,8 @@ async function main() {
         isRead: n.isRead,
         userId: mustGet(userIds, n.user, "user"),
         taskId: n.task ? mustGet(taskIds, n.task, "task") : null,
+        actorId: n.actor ? mustGet(userIds, n.actor, "user") : null,
+        createdAt: new Date(Date.now() - (n.hoursAgo ?? 0) * 60 * 60 * 1000),
       },
     });
   }

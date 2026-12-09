@@ -171,6 +171,7 @@ export async function assignRole(_prev: unknown, formData: FormData) {
     return { error: "An unexpected error occurred" };
   }
 
-  revalidatePath(`/w/${workspaceId}/team`);
+  revalidateWorkspace(workspaceId);
+  revalidatePath(`/w/${workspaceId}/team`, "layout");
   return { success: true };
 }

@@ -66,6 +66,7 @@ interface Props {
   /** Maps userId → workspaceMemberId for profile links */
   memberIdMap: Record<string, string>;
   currentUserId: string;
+  isInline?: boolean;
 }
 
 export function TaskEditForm({
@@ -83,6 +84,7 @@ export function TaskEditForm({
   authorImage,
   memberIdMap,
   currentUserId,
+  isInline = false,
 }: Props) {
   const router = useRouter();
 
@@ -179,7 +181,7 @@ export function TaskEditForm({
             return;
           }
           setSaveError(null);
-          if (result.newBoardId) {
+          if (result.newBoardId && !isInline) {
             router.replace(`/w/${workspaceId}/b/${result.newBoardId}/t/${task.id}`);
           } else {
             router.refresh();
@@ -191,7 +193,7 @@ export function TaskEditForm({
           else console.error("Failed to save task", err);
         });
     },
-    [router, task.id, task.title, workspaceId],
+    [router, task.id, task.title, workspaceId, isInline],
   );
 
   // Writes happen once, when the user leaves the view: closing the modal,
@@ -214,7 +216,7 @@ export function TaskEditForm({
 
   return (
     <>
-      <div className="-mt-2.5 mb-4 flex items-center justify-between gap-3 pr-8">
+      <div className={`-mt-2.5 mb-4 flex items-center justify-between gap-3 ${isInline ? "" : "pr-8"}`}>
         <TaskBreadcrumb boardName={boardName} boardHref={`/w/${workspaceId}/b/${boardId}`} />
         <div className="flex items-center gap-2">
           <TaskActions
@@ -239,7 +241,12 @@ export function TaskEditForm({
 
           <FlowModeButton active={flowOpen} onToggle={() => setFlowOpen((v) => !v)} />
 
-          <DeleteTaskButton taskId={task.id} workspaceId={workspaceId} boardId={boardId} />
+          <DeleteTaskButton
+            taskId={task.id}
+            workspaceId={workspaceId}
+            boardId={boardId}
+            onDeleted={isInline ? () => router.refresh() : undefined}
+          />
         </div>
       </div>
 

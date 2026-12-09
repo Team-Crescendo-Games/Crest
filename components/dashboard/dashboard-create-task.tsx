@@ -1,11 +1,10 @@
 "use client";
 
-import { useActionState, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Plus } from "lucide-react";
-import { createTask } from "@/lib/actions/task";
+import { LayoutGrid, Plus } from "lucide-react";
 import { getWorkspaceFormData } from "@/lib/actions/workspace";
-import { TaskFormModal } from "@/components/tasks/create-task-form";
+import { MenuOption, PropertyPill, TaskFormModal } from "@/components/tasks/create-task-form";
 
 interface WorkspaceOption {
   id: string;
@@ -57,8 +56,8 @@ export function DashboardCreateTask({
   const hasAnyBoards = workspaces.some((w) => w.boards.length > 0);
   if (!hasAnyBoards) return null;
 
-  if (!open) {
-    return (
+  return (
+    <>
       <button
         type="button"
         onClick={() => setOpen(true)}
@@ -69,24 +68,15 @@ export function DashboardCreateTask({
         <Plus size={compact ? 10 : 12} />
         {compact ? "Add" : "Add Task"}
       </button>
-    );
-  }
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
-      onClick={() => setOpen(false)}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setOpen(false);
-      }}
-    >
-      <DashboardCreateTaskModal
-        workspaces={workspaces}
-        defaultStatus={defaultStatus}
-        currentUserId={currentUserId}
-        onClose={() => setOpen(false)}
-      />
-    </div>
+      {open && (
+        <DashboardCreateTaskModal
+          workspaces={workspaces}
+          defaultStatus={defaultStatus}
+          currentUserId={currentUserId}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
   );
 }
 
@@ -96,21 +86,27 @@ export function DashboardCreateTask({
  * a workspace selector, and lazy-loading that workspace's members/tags/sprints/boards.
  * All actual form fields are delegated to the shared modal so the two stay in sync.
  */
-function DashboardCreateTaskModal({
+export function DashboardCreateTaskModal({
   workspaces,
-  defaultStatus,
+  defaultStatus = "NOT_STARTED",
+  defaultWorkspaceId,
+  defaultBoardId,
   currentUserId,
   onClose,
 }: {
   workspaces: WorkspaceOption[];
-  defaultStatus: string;
+  defaultStatus?: string;
+  defaultWorkspaceId?: string;
+  defaultBoardId?: string;
   currentUserId?: string;
   onClose: () => void;
 }) {
   const router = useRouter();
 
-  // Default to first workspace that has boards
-  const defaultWs = workspaces.find((w) => w.boards.length > 0) ?? workspaces[0];
+  const defaultWs =
+    workspaces.find((w) => w.id === defaultWorkspaceId && w.boards.length > 0) ??
+    workspaces.find((w) => w.boards.length > 0) ??
+    workspaces[0];
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState(defaultWs.id);
   const [formData, setFormData] = useState<WorkspaceFormData | null>(null);
   const [loadingFormData, setLoadingFormData] = useState(true);
@@ -140,15 +136,6 @@ function DashboardCreateTaskModal({
     };
   }, [selectedWorkspaceId]);
 
-  const [state, action, pending] = useActionState(async (prev: unknown, fd: FormData) => {
-    const result = await createTask(prev, fd);
-    if (result?.success) {
-      onClose();
-      router.refresh();
-    }
-    return result;
-  }, null);
-
   // In the dashboard ("My Tasks") view, default to assigning the task to the current
   // user so it shows up in their board after creation — but only once we've confirmed
   // they're a member of the selected workspace.
@@ -156,38 +143,49 @@ function DashboardCreateTaskModal({
   const defaultAssigneeIds = isMember && currentUserId ? [currentUserId] : [];
 
   const workspacePicker = (
-    <div>
-      <label className="block text-[11px] font-medium text-fg-muted">Workspace</label>
-      <select
-        value={selectedWorkspaceId}
-        onChange={(e) => {
-          setSelectedWorkspaceId(e.target.value);
-          setLoadingFormData(true);
-        }}
-        className="mt-1 block w-full rounded border border-border bg-bg-primary px-2 py-1.5 font-mono text-xs text-fg-primary focus:border-accent focus:outline-none"
-      >
-        {workspaces.map((w) => (
-          <option key={w.id} value={w.id}>
+    <PropertyPill
+      icon={<LayoutGrid size={12} className="text-accent" />}
+      label={workspaces.find((w) => w.id === selectedWorkspaceId)?.name ?? "Workspace"}
+      isSet
+    >
+      {(close) =>
+        workspaces.map((w) => (
+          <MenuOption
+            key={w.id}
+            isSelected={w.id === selectedWorkspaceId}
+            onSelect={() => {
+              if (w.id !== selectedWorkspaceId) {
+                setSelectedWorkspaceId(w.id);
+                setLoadingFormData(true);
+              }
+              close();
+            }}
+          >
             {w.name}
-          </option>
-        ))}
-      </select>
-    </div>
+          </MenuOption>
+        ))
+      }
+    </PropertyPill>
   );
 
   return (
     <TaskFormModal
       workspaceId={selectedWorkspaceId}
       boards={formData?.boards ?? []}
-      defaults={{ status: defaultStatus, assigneeIds: defaultAssigneeIds }}
+      defaults={{
+        status: defaultStatus,
+        assigneeIds: defaultAssigneeIds,
+        boardId: selectedWorkspaceId === defaultWorkspaceId ? defaultBoardId : undefined,
+      }}
       sprints={formData?.sprints}
       members={formData?.members}
       tags={formData?.tags}
-      state={state}
-      action={action}
-      pending={pending}
-      onClose={onClose}
       mode="create"
+      onClose={onClose}
+      onCreated={() => {
+        onClose();
+        router.refresh();
+      }}
       headerSlot={workspacePicker}
       loadingExtras={loadingFormData}
       // Re-sync selections (incl. the default self-assignee) when the workspace

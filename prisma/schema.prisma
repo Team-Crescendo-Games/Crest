@@ -118,12 +118,13 @@ model User {
   createdInvitations    WorkspaceInvitation[]  @relation("InvitationCreator")
 
   // Task relations
-  authoredTasks Task[]         @relation("TaskAuthor")
-  assignedTasks Task[]         @relation("TaskAssignees")
-  attachments   Attachment[]
-  comments      Comment[]
-  activities    Activity[]
-  notifications Notification[]
+  authoredTasks      Task[]         @relation("TaskAuthor")
+  assignedTasks      Task[]         @relation("TaskAssignees")
+  attachments        Attachment[]
+  comments           Comment[]
+  activities         Activity[]
+  notifications      Notification[] @relation("NotificationRecipient")
+  actedNotifications Notification[] @relation("NotificationActor")
 }
 
 // ─── Workspace ──────────────────────────────────────────────────────────────
@@ -348,6 +349,8 @@ model Activity {
   task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
   user User @relation(fields: [userId], references: [id])
 
+  notifications Notification[]
+
   @@index([taskId])
   @@index([userId])
 }
@@ -361,12 +364,17 @@ model Notification {
   isRead    Boolean          @default(false)
   createdAt DateTime         @default(now())
 
-  userId String
-  taskId String?
+  userId     String
+  taskId     String?
+  actorId    String?
+  activityId String?
 
-  user User  @relation(fields: [userId], references: [id], onDelete: Cascade)
-  task Task? @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  user     User      @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  task     Task?     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor    User?     @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  activity Activity? @relation(fields: [activityId], references: [id], onDelete: Cascade)
 
   @@index([userId, isRead])
   @@index([userId])
+  @@index([activityId])
 }

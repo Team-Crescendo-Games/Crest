@@ -7,6 +7,7 @@ import { parseMulti } from "@/lib/url-helpers";
 import { searchWorkspaceTasksList } from "@/lib/actions/task/search";
 import { TaskSearchFilters } from "@/components/tasks/task-search-filters";
 import { TaskSearchList } from "@/components/tasks/task-search-list";
+import { CreateTaskForm } from "@/components/tasks/create-task-form";
 import { hasPermission, getEffectivePermissions, Permission } from "@/lib/permissions";
 
 const PAGE_SIZE = 25;
@@ -104,6 +105,18 @@ export default async function WorkspaceTasksPage({ params, searchParams }: Props
         <h1 className="font-mono text-lg font-semibold text-fg-primary">
           Tasks in <span className="text-accent">{membership.workspace.name}</span>
         </h1>
+        {canCreate && (
+          <div className="ml-auto">
+            <CreateTaskForm
+              workspaceId={workspaceId}
+              boards={boards}
+              sprints={sprints}
+              members={members.map((m) => m.user)}
+              tags={tags}
+              compact
+            />
+          </div>
+        )}
       </div>
       <p className="mt-1 text-[11px] text-fg-muted">
         {total} task{total !== 1 && "s"}

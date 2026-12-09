@@ -22,6 +22,8 @@ export const createTaskSchema = z.object({
   assigneeIds: z.array(z.string()).default([]),
   tagIds: z.array(z.string()).default([]),
   sprintId: z.string().optional().default(""),
+  parentTaskId: z.string().optional().default(""),
+  subtaskIds: z.array(z.string()).default([]),
 });
 
 export const updateTaskSchema = z.object({

@@ -9,12 +9,15 @@ export interface TaskAction {
   id: string;
   label: string;
   commandLabel?: string;
+  hint?: string;
+  prefixes?: string[];
   icon?: LucideIcon;
   color?: string;
   isChecked?: boolean;
   isDanger?: boolean;
   onSelect?: () => void;
   children?: TaskAction[];
+  searchChildren?: (query: string) => Promise<TaskAction[]>;
 }
 
 export type TaskActionGroups = TaskAction[][];

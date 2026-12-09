@@ -140,9 +140,10 @@ export function KanbanBoard({
         const task = prev.flatMap((col) => col.tasks).find((t) => t.id === taskId);
         if (!task) return prev;
         const updated = { ...task, ...patch };
+        const hasLeftBoard = Boolean(boardId) && patch.boardId !== undefined && patch.boardId !== boardId;
         return prev.map((col) => {
           const isHome = col.tasks.some((t) => t.id === taskId);
-          if (col.status !== updated.status) {
+          if (hasLeftBoard || col.status !== updated.status) {
             return isHome ? { ...col, tasks: col.tasks.filter((t) => t.id !== taskId) } : col;
           }
           return {
@@ -151,7 +152,7 @@ export function KanbanBoard({
           };
         });
       }),
-    [setLocalColumns],
+    [setLocalColumns, boardId],
   );
 
   const boardRef = useRef<HTMLDivElement>(null);
@@ -315,7 +316,7 @@ export function KanbanBoard({
                 ) : canCreate ? (
                   <CreateTaskForm
                     workspaceId={workspaceId}
-                    boardId={boards ? undefined : boardId}
+                    boardId={boardId || undefined}
                     boards={boards}
                     defaultStatus={column.status}
                     assigneeId={assigneeId}

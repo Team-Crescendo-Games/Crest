@@ -2,6 +2,7 @@
 
 import { useState, useRef } from "react";
 import { Paperclip, Upload, Trash2, FileText, Image as ImageIcon, File, X } from "lucide-react";
+import { uploadTaskAttachment } from "@/lib/upload-task-attachment";
 
 interface Attachment {
   id: string;
@@ -59,63 +60,8 @@ export function AttachmentSection({
     setUploading(true);
 
     try {
-      // Step 1: Get presigned URL
-      const presignRes = await fetch("/api/attachments/presign", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          taskId,
-          fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
-          fileSize: file.size,
-        }),
-      });
-
-      const presignData = await presignRes.json();
-      if (!presignRes.ok) {
-        throw new Error(presignData.error || "Failed to get upload URL");
-      }
-
-      // Step 2: Upload directly to S3
-      const uploadRes = await fetch(presignData.uploadUrl, {
-        method: "PUT",
-        headers: {
-          "Content-Type": file.type || "application/octet-stream",
-          "Content-Length": file.size.toString(),
-        },
-        body: file,
-      });
-
-      if (!uploadRes.ok) {
-        throw new Error("Failed to upload file to storage");
-      }
-
-      // Step 3: Save metadata
-      const saveRes = await fetch("/api/attachments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          taskId,
-          fileName: file.name,
-          fileUrl: presignData.publicUrl,
-          fileSize: file.size,
-          mimeType: file.type || "application/octet-stream",
-        }),
-      });
-
-      const saveData = await saveRes.json();
-      if (!saveRes.ok) {
-        throw new Error(saveData.error || "Failed to save attachment");
-      }
-
-      // Add to local state
-      setAttachments((prev) => [
-        ...prev,
-        {
-          ...saveData.attachment,
-          uploadedBy: { name: "You" },
-        },
-      ]);
+      const attachment = await uploadTaskAttachment(taskId, file);
+      setAttachments((prev) => [...prev, { ...attachment, uploadedBy: { name: "You" } }]);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed");
     } finally {

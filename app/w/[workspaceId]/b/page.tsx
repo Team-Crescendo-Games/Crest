@@ -285,6 +285,7 @@ export default async function BoardsPage({ params, searchParams }: Props) {
               <BoardRow
                 key={board.id}
                 board={board}
+                boards={allBoards}
                 workspaceId={workspaceId}
                 columns={columns}
                 columnCounts={columnCounts}

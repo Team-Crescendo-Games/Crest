@@ -177,14 +177,6 @@ export default async function MemberTasksPage({
   ]);
 
   const totalAssigned = notStartedCount + inProgressCount + inReviewCount + completedCountVal;
-  const completedTasks = completedCountVal;
-
-  // Aggregate total story points across ALL matching tasks (not just the first page)
-  const pointsAgg = await prisma.task.aggregate({
-    where: taskWhere as Parameters<typeof prisma.task.aggregate>[0]["where"],
-    _sum: { points: true },
-  });
-  const totalPoints = pointsAgg._sum.points ?? 0;
 
   // Use a typed helper to get the correct Prisma return type with includes
   type TaskWithIncludes = Awaited<ReturnType<typeof prisma.task.findMany<{ include: typeof taskInclude }>>>[number];
@@ -267,13 +259,6 @@ export default async function MemberTasksPage({
         </div>
       </div>
 
-      {/* Stats */}
-      <div className="mt-6 grid grid-cols-3 gap-3">
-        <StatCard label="Assigned" value={totalAssigned} barColor="#f0a468" />
-        <StatCard label="Completed" value={completedTasks} barColor="#6bc96b" />
-        <StatCard label="Points" value={totalPoints} barColor="#9c9c98" />
-      </div>
-
       {/* Tasks kanban */}
       <div className="mt-8">
         <h2 className="font-mono text-sm font-medium text-fg-primary">Tasks</h2>
@@ -333,18 +318,6 @@ export default async function MemberTasksPage({
             />
           )}
         </div>
-      </div>
-    </div>
-  );
-}
-
-function StatCard({ label, value, barColor }: { label: string; value: number; barColor: string }) {
-  return (
-    <div className="relative overflow-hidden rounded-md border border-border bg-bg-elevated/60 backdrop-blur-sm">
-      <div className="absolute left-0 top-0 h-full w-1" style={{ backgroundColor: barColor }} />
-      <div className="p-4 pl-5">
-        <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">{label}</p>
-        <p className="mt-1.5 font-mono text-2xl font-semibold text-fg-primary">{value}</p>
       </div>
     </div>
   );

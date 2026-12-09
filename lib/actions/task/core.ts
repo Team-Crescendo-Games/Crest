@@ -169,7 +169,7 @@ export async function createTask(_prev: unknown, formData: FormData) {
   const session = await auth();
   if (!session?.user?.id) return { error: "Unauthorized" };
 
-  const parsed = parseFormData(createTaskSchema, formData, ["assigneeIds", "tagIds"]);
+  const parsed = parseFormData(createTaskSchema, formData, ["assigneeIds", "tagIds", "subtaskIds"]);
   if (!parsed.success) return { error: parsed.error };
   const {
     boardId,
@@ -183,8 +183,11 @@ export async function createTask(_prev: unknown, formData: FormData) {
     assigneeIds,
     tagIds,
     sprintId: rawSprintId,
+    parentTaskId: rawParentTaskId,
+    subtaskIds,
   } = parsed.data;
   const sprintId = rawSprintId || null;
+  const parentTaskId = rawParentTaskId || null;
 
   const board = await prisma.board.findUnique({
     where: { id: boardId },
@@ -223,6 +226,30 @@ export async function createTask(_prev: unknown, formData: FormData) {
     }
   }
 
+  const relatedIds = parentTaskId ? [parentTaskId, ...subtaskIds] : subtaskIds;
+  const relatedTasks =
+    relatedIds.length > 0
+      ? await prisma.task.findMany({
+          where: { id: { in: relatedIds }, board: { workspaceId: board.workspaceId } },
+          select: { id: true, title: true, boardId: true, parentTaskId: true },
+        })
+      : [];
+  if (relatedTasks.length !== new Set(relatedIds).size || (parentTaskId && subtaskIds.includes(parentTaskId))) {
+    return { error: "Invalid parent or child task" };
+  }
+  const adoptedSubtask = relatedTasks.find((t) => subtaskIds.includes(t.id) && t.parentTaskId);
+  if (adoptedSubtask) return { error: `"${adoptedSubtask.title}" already has a parent task` };
+
+  let ancestorId = parentTaskId;
+  while (ancestorId) {
+    if (subtaskIds.includes(ancestorId)) return { error: "Circular parent/child reference" };
+    const ancestor: { parentTaskId: string | null } | null = await prisma.task.findUnique({
+      where: { id: ancestorId },
+      select: { parentTaskId: true },
+    });
+    ancestorId = ancestor?.parentTaskId ?? null;
+  }
+
   let task;
   try {
     task = await prisma.task.create({
@@ -239,6 +266,8 @@ export async function createTask(_prev: unknown, formData: FormData) {
         assignees: assigneeIds.length > 0 ? { connect: assigneeIds.map((id) => ({ id })) } : undefined,
         tags: tagIds.length > 0 ? { connect: tagIds.map((id) => ({ id })) } : undefined,
         sprints: sprintId ? { connect: { id: sprintId } } : undefined,
+        parentTaskId,
+        subtasks: subtaskIds.length > 0 ? { connect: subtaskIds.map((id) => ({ id })) } : undefined,
       },
     });
   } catch (err) {
@@ -250,6 +279,9 @@ export async function createTask(_prev: unknown, formData: FormData) {
   revalidatePath(`/w/${board.workspaceId}/b`);
   if (sprintId) {
     revalidatePath(`/w/${board.workspaceId}/s/${sprintId}`);
+  }
+  for (const related of relatedTasks) {
+    revalidateTask(board.workspaceId, related.boardId, related.id);
   }
 
   await logActivity(task.id, session.user.id, "CREATED");

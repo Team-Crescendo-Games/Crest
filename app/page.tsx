@@ -13,7 +13,7 @@ import { NotificationFeed } from "@/components/dashboard/notification-feed";
 import { UserMetrics } from "@/components/dashboard/user-metrics";
 import { TaskFilters } from "@/components/tasks/task-filters";
 import { SortControls } from "@/components/tasks/sort-controls";
-import { getWeeklyCompletedPoints, getTasksByTag } from "@/lib/actions/metrics";
+import { getTasksByTag } from "@/lib/actions/metrics";
 import { DashboardFilterDropdowns } from "@/components/dashboard/dashboard-filter-dropdowns";
 import type { TaskPriority } from "@/prisma/generated/prisma/enums";
 
@@ -86,18 +86,14 @@ export default async function DashboardPage({
     by: ["status"],
     where: taskWhere as never,
     _count: true,
-    _sum: { points: true },
   });
   const statusCounts: Record<string, number> = {};
-  let totalPoints = 0;
   for (const row of statusCountRows) {
     statusCounts[row.status] = row._count;
-    totalPoints += row._sum.points ?? 0;
   }
 
-  const [workspaceCount, notifResult, initialWeeklyPoints, initialTagData, userWorkspaces, ...columnTaskResults] =
+  const [notifResult, tagData, userWorkspaces, ...columnTaskResults] =
     await Promise.all([
-      prisma.workspaceMember.count({ where: { userId } }),
       prisma.$transaction([
         prisma.notification.findMany({
           where: { userId },
@@ -115,7 +111,6 @@ export default async function DashboardPage({
         }),
         prisma.notification.count({ where: { userId } }),
       ]),
-      getWeeklyCompletedPoints(userId, 8),
       getTasksByTag(userId),
       prisma.workspaceMember.findMany({
         where: { userId },
@@ -159,8 +154,6 @@ export default async function DashboardPage({
   const [initialNotifications, totalNotifications] = notifResult;
 
   const totalAssigned = Object.values(statusCounts).reduce((a, b) => a + b, 0);
-
-  const completedTasks = statusCounts["COMPLETED"] ?? 0;
   const unreadCount = initialNotifications.filter((n) => !n.isRead).length;
 
   const columns = STATUS_ORDER.map((status, i) => ({
@@ -258,32 +251,17 @@ export default async function DashboardPage({
         <p className="mt-1 text-xs text-fg-muted">Here&apos;s what&apos;s happening across your workspaces.</p>
       </div>
 
-      {/* Stats + Notifications row */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        {/* Stats */}
-        <div className="space-y-3">
-          <SectionHeading>Overview</SectionHeading>
-          <div className="grid grid-cols-2 gap-3">
-            <StatCard label="Workspaces" value={workspaceCount} barColor="#f1c258" />
-            <StatCard label="Assigned Tasks" value={totalAssigned} barColor="#f0a468" />
-            <StatCard label="Completed" value={completedTasks} barColor="#6bc96b" />
-            <StatCard label="Total Points" value={totalPoints} barColor="#9c9c98" />
-          </div>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <SectionHeading>Notifications</SectionHeading>
+          {unreadCount > 0 && (
+            <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
+              {unreadCount} unread
+            </span>
+          )}
         </div>
-
-        {/* Notifications */}
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <SectionHeading>Notifications</SectionHeading>
-            {unreadCount > 0 && (
-              <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] text-accent">
-                {unreadCount} unread
-              </span>
-            )}
-          </div>
-          <div className="rounded-md border border-border bg-bg-elevated/60 p-3 backdrop-blur-sm max-h-[320px] overflow-y-auto">
-            <NotificationFeed initial={initialNotifications} totalCount={totalNotifications} />
-          </div>
+        <div className="rounded-md border border-border bg-bg-elevated/60 p-3 backdrop-blur-sm max-h-[320px] overflow-y-auto">
+          <NotificationFeed initial={initialNotifications} totalCount={totalNotifications} />
         </div>
       </div>
 
@@ -338,10 +316,9 @@ export default async function DashboardPage({
         )}
       </div>
 
-      {/* Metrics */}
       <div className="space-y-3">
         <SectionHeading>Metrics</SectionHeading>
-        <UserMetrics userId={userId} initialWeeklyData={initialWeeklyPoints} initialTagData={initialTagData} />
+        <UserMetrics tagData={tagData} />
       </div>
     </div>
   );
@@ -352,18 +329,6 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
     <div>
       <h2 className="font-mono text-sm font-medium text-fg-primary">{children}</h2>
       <div className="mt-1 h-px w-8 bg-accent-subtle" />
-    </div>
-  );
-}
-
-function StatCard({ label, value, barColor }: { label: string; value: number; barColor?: string }) {
-  return (
-    <div className="relative overflow-hidden rounded-md border border-border bg-bg-elevated/60 backdrop-blur-sm">
-      {barColor && <div className="absolute left-0 top-0 h-full w-1" style={{ backgroundColor: barColor }} />}
-      <div className="p-4 pl-5">
-        <p className="text-[11px] font-medium uppercase tracking-wider text-fg-muted">{label}</p>
-        <p className="mt-1.5 font-mono text-2xl font-semibold text-fg-primary">{value}</p>
-      </div>
     </div>
   );
 }

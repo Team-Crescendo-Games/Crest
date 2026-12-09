@@ -22,6 +22,7 @@ interface Board {
 
 export function BoardRow({
   board,
+  boards,
   workspaceId,
   columns,
   columnCounts,
@@ -31,6 +32,7 @@ export function BoardRow({
   permissions,
 }: {
   board: Board;
+  boards?: { id: string; name: string }[];
   workspaceId: string;
   columns: Column[];
   columnCounts: Record<string, number>;
@@ -80,6 +82,7 @@ export function BoardRow({
         <KanbanBoard
           columns={columns}
           boardId={board.id}
+          boards={boards}
           variant="simple"
           workspaceId={workspaceId}
           canCreate={canCreate && board.isActive}

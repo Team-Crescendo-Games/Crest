@@ -10,16 +10,19 @@ export function DeleteTaskButton({
   taskId,
   workspaceId,
   boardId,
+  onDeleted,
 }: {
   taskId: string;
   workspaceId: string;
   boardId: string;
+  onDeleted?: () => void;
 }) {
   const router = useRouter();
   const [, action, pending] = useActionState(async (prev: unknown, formData: FormData) => {
     const result = await deleteTask(prev, formData);
     if (result?.success) {
-      router.push(`/w/${workspaceId}/b/${boardId}`);
+      if (onDeleted) onDeleted();
+      else router.push(`/w/${workspaceId}/b/${boardId}`);
     }
     return result;
   }, null);

@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { getSession } from "@/lib/cached-auth";
 import { prisma } from "@/lib/prisma";
 import { Sidebar } from "@/components/sidebar";
+import { CommandPaletteProvider } from "@/components/common/command-palette-provider";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -39,6 +40,7 @@ export default async function RootLayout({
         name: true,
         email: true,
         image: true,
+        _count: { select: { notifications: { where: { isRead: false } } } },
         memberships: {
           select: {
             workspace: {
@@ -66,7 +68,7 @@ export default async function RootLayout({
       },
     });
 
-    if (!user) redirect("/sign-in");
+    if (!user) redirect("/api/auth/clear-session");
 
     const workspaces = user.memberships.map((m) => m.workspace);
 
@@ -79,12 +81,14 @@ export default async function RootLayout({
         <body className="min-h-full">
           <ThemeProvider>
             <GridBackground />
-            <div className="relative z-10">
-              <div className="flex min-h-screen">
-                <Sidebar user={user} workspaces={workspaces} />
-                <main className="flex-1 overflow-y-auto p-8">{children}</main>
+            <CommandPaletteProvider workspaces={workspaces} currentUserId={session.user.id!}>
+              <div className="relative z-10">
+                <div className="flex min-h-screen">
+                  <Sidebar user={user} workspaces={workspaces} unreadNotificationCount={user._count.notifications} />
+                  <main className="flex-1 overflow-y-auto p-8">{children}</main>
+                </div>
               </div>
-            </div>
+            </CommandPaletteProvider>
           </ThemeProvider>
         </body>
       </html>

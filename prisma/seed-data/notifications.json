@@ -1,43 +1,278 @@
 [
   {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_COMMENTED",
+    "message": "Dave Diaz commented: Digest batching works — should weekly be the default?",
+    "isRead": false,
+    "hoursAgo": 0.5,
+    "task": "acme-task-141"
+  },
+  {
+    "user": "alice",
+    "actor": "eve",
+    "type": "TASK_COMMENTED",
+    "message": "Eve Edwards commented: Pushed the inline error variants to Figma — curious what you think of the shake animation.",
+    "isRead": false,
+    "hoursAgo": 1,
+    "task": "bolt-task-4"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_COMMENTED",
+    "message": "Bob Baker commented: Can you take a look at the drain timeout? 30s feels short for the export jobs.",
+    "isRead": false,
+    "hoursAgo": 1.5,
+    "task": "acme-task-148"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Bob Baker changed status to In Review",
+    "isRead": false,
+    "hoursAgo": 2,
+    "task": "acme-task-148"
+  },
+  {
+    "user": "alice",
+    "actor": "carol",
+    "type": "TASK_COMMENTED",
+    "message": "Carol Chen commented: Added /healthz and /readyz — readiness now checks the DB pool too.",
+    "isRead": false,
+    "hoursAgo": 4.5,
+    "task": "acme-task-144"
+  },
+  {
+    "user": "alice",
+    "actor": "carol",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Carol Chen changed status to In Review",
+    "isRead": false,
+    "hoursAgo": 5,
+    "task": "acme-task-144"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_COMMENTED",
+    "message": "Bob Baker commented: Composite index on (boardId, status) cut the board query from 220ms to 9ms.",
+    "isRead": false,
+    "hoursAgo": 5.8,
+    "task": "acme-task-75"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Bob Baker changed status to In Review",
+    "isRead": false,
+    "hoursAgo": 6,
+    "task": "acme-task-75"
+  },
+  {
+    "user": "alice",
+    "actor": "carol",
+    "type": "TASK_COMMENTED",
+    "message": "Carol Chen commented: SIGTERM handler is in — workers now finish their current job before exiting.",
+    "isRead": false,
+    "hoursAgo": 8,
+    "task": "acme-task-2"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_UPDATED",
+    "message": "Bob Baker attached export-schema-v2.json",
+    "isRead": false,
+    "hoursAgo": 10,
+    "task": "acme-task-160"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_ASSIGNED",
+    "message": "Bob Baker created a task and assigned you",
+    "isRead": false,
+    "hoursAgo": 12,
+    "task": "acme-task-162"
+  },
+  {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_COMMENTED",
+    "message": "Dave Diaz commented: Restore test against last night's snapshot passed in 14 min 🎉",
+    "isRead": false,
+    "hoursAgo": 20,
+    "task": "acme-task-0"
+  },
+  {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_UPDATED",
+    "message": "Dave Diaz set priority to High",
+    "isRead": true,
+    "hoursAgo": 22,
+    "task": "acme-task-0"
+  },
+  {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_UPDATED",
+    "message": "Dave Diaz set the estimate to 5 pts",
+    "isRead": true,
+    "hoursAgo": 26,
+    "task": "acme-task-56"
+  },
+  {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Dave Diaz changed status to In Review",
+    "isRead": true,
+    "hoursAgo": 28,
+    "task": "acme-task-182"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_ASSIGNED",
+    "message": "Bob Baker assigned you",
+    "isRead": true,
+    "hoursAgo": 30,
+    "task": "acme-task-148"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Bob Baker changed status to In Progress",
+    "isRead": true,
+    "hoursAgo": 50,
+    "task": "acme-task-2"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_ASSIGNED",
+    "message": "Bob Baker assigned you",
+    "isRead": true,
+    "hoursAgo": 52,
+    "task": "bolt-task-4"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_UPDATED",
+    "message": "Bob Baker attached invite-token-flow.png",
+    "isRead": false,
+    "hoursAgo": 70,
+    "task": "acme-task-101"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_ASSIGNED",
+    "message": "Bob Baker assigned you",
+    "isRead": true,
+    "hoursAgo": 72,
+    "task": "acme-task-101"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Bob Baker changed status to Completed",
+    "isRead": true,
+    "hoursAgo": 74,
+    "task": "acme-task-169"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "TASK_ASSIGNED",
+    "message": "Bob Baker assigned you",
+    "isRead": true,
+    "hoursAgo": 96,
+    "task": "acme-task-141"
+  },
+  {
+    "user": "alice",
+    "actor": "carol",
+    "type": "TASK_STATUS_CHANGED",
+    "message": "Carol Chen changed status to Completed",
+    "isRead": true,
+    "hoursAgo": 100,
+    "task": "acme-task-11"
+  },
+  {
+    "user": "alice",
+    "actor": "carol",
+    "type": "TASK_COMMENTED",
+    "message": "Carol Chen commented: The interactive examples need auth tokens — should we stub a sandbox workspace?",
+    "isRead": true,
+    "hoursAgo": 144,
+    "task": "acme-task-94"
+  },
+  {
+    "user": "alice",
+    "actor": "dave",
+    "type": "TASK_UPDATED",
+    "message": "Dave Diaz renamed the task",
+    "isRead": true,
+    "hoursAgo": 168,
+    "task": "acme-task-94"
+  },
+  {
+    "user": "alice",
+    "actor": "eve",
+    "type": "TASK_UPDATED",
+    "message": "Eve Edwards set priority to Medium",
+    "isRead": true,
+    "hoursAgo": 216,
+    "task": "bolt-task-2"
+  },
+  {
+    "user": "alice",
+    "actor": "bob",
+    "type": "WORKSPACE_INVITATION",
+    "message": "Bob Baker added you to workspace \"Bolt Design Studio\"",
+    "isRead": true,
+    "hoursAgo": 336
+  },
+  {
     "user": "bob",
     "task": "acme-task-0",
     "type": "TASK_ASSIGNED",
-    "message": "Alice assigned you to a task",
-    "isRead": false
+    "message": "Alice Anderson assigned you",
+    "isRead": false,
+    "actor": "alice",
+    "hoursAgo": 6
   },
   {
     "user": "carol",
     "task": "acme-task-1",
     "type": "TASK_ASSIGNED",
-    "message": "Alice assigned you to a task",
-    "isRead": false
-  },
-  {
-    "user": "alice",
-    "task": "acme-task-2",
-    "type": "TASK_STATUS_CHANGED",
-    "message": "Bob moved a task to In Review",
-    "isRead": true
-  },
-  {
-    "user": "alice",
-    "task": "acme-task-2",
-    "type": "TASK_COMMENTED",
-    "message": "Dave commented on a task",
-    "isRead": false
+    "message": "Alice Anderson assigned you",
+    "isRead": false,
+    "actor": "alice",
+    "hoursAgo": 6
   },
   {
     "user": "eve",
     "task": "bolt-task-0",
     "type": "TASK_COMMENTED",
-    "message": "Bob commented on a task",
-    "isRead": false
+    "message": "Bob Baker commented: Left some thoughts on the color tokens.",
+    "isRead": false,
+    "actor": "bob",
+    "hoursAgo": 6
   },
   {
     "user": "dave",
     "type": "WORKSPACE_INVITATION",
     "message": "You were added to workspace \"Acme Engineering\"",
-    "isRead": true
+    "isRead": true,
+    "hoursAgo": 6
   }
 ]
